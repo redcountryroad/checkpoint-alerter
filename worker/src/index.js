@@ -1,7 +1,7 @@
 // Cloudflare Worker: Telegram commands + scheduler + alert logic.
 //
 //   Telegram  --/monitor woodlands sgjb 60 2h-->  POST /telegram   (webhook, secret-token checked)
-//   Cron (every 15 min) --> starts the GitHub capture workflow, only while monitoring
+//   Cron (every 5 min) --> starts, at the interval you chose (5 to 60 min), the GitHub capture workflow, only while monitoring
 //   GitHub workflow --> POST /report {readings}  (shared secret)
 //                   --> Worker messages Telegram when the time drops to the threshold
 //
@@ -14,6 +14,9 @@ const MIN_THRESHOLD = 20;             // the chart axis starts at 20
 const MAX_THRESHOLD = 100;            // ... and tops out at 100+
 const MIN_DURATION = 15;              // shortest monitoring time, in minutes
 const MAX_DURATION = 24 * 60;         // longest: 24 hours
+const MIN_EVERY = 5;                  // how often to check and update: 5 to 60 minutes
+const MAX_EVERY = 60;
+const DEFAULT_EVERY = 15;             // the chart itself changes about every 15 minutes
 const STATE_KEY = "state";
 const WORKFLOW_FILE = "capture-checkpoint.yml";
 const CHECKPOINTS = { woodlands: "Woodlands", tuas: "Tuas" };
@@ -81,26 +84,38 @@ export function parseDirection(text) {
   return t in DIRECTIONS ? t : null;
 }
 
-// "90m", "2h", "1h30m" -> minutes, or null if invalid or out of range.
-export function parseDuration(text) {
+// "90m", "2h", "1h30m" -> minutes, or null if it is not a time span.
+function parseSpan(text) {
   const m = /^(?:(\d{1,2})h)?(?:(\d{1,4})m)?$/.exec(String(text).toLowerCase());
   if (!m || (!m[1] && !m[2])) return null;
-  const total = Number(m[1] || 0) * 60 + Number(m[2] || 0);
-  return total >= MIN_DURATION && total <= MAX_DURATION ? total : null;
+  return Number(m[1] || 0) * 60 + Number(m[2] || 0);
 }
 
-// "woodlands sgjb 60 2h" or "tuas jbsg 45 for 90m" -> { checkpoint, direction, threshold, duration }, or null.
+// How long to watch: 15 minutes to 24 hours, or null.
+export function parseDuration(text) {
+  const total = parseSpan(text);
+  return total !== null && total >= MIN_DURATION && total <= MAX_DURATION ? total : null;
+}
+
+// How often to check and update: 5 to 60 minutes, or null.
+export function parseEvery(text) {
+  const total = parseSpan(text);
+  return total !== null && total >= MIN_EVERY && total <= MAX_EVERY ? total : null;
+}
+
+// "woodlands sgjb 60 2h [30m]" -> { checkpoint, direction, threshold, duration, every }, or null.
+// The words "for" and "every" are optional: "tuas jbsg 45 for 90m every 30m".
 export function parseMonitor(arg) {
-  let parts = String(arg).toLowerCase().split(/\s+/).filter(Boolean);
-  if (parts.length === 5 && parts[3] === "for") parts = [parts[0], parts[1], parts[2], parts[4]];
-  if (parts.length !== 4) return null;
+  const parts = String(arg).toLowerCase().split(/\s+/).filter((p) => p && p !== "for" && p !== "every");
+  if (parts.length !== 4 && parts.length !== 5) return null;
   const checkpoint = parseCheckpoint(parts[0]);
   const direction = parseDirection(parts[1]);
   const threshold = parseThreshold(parts[2]);
   const duration = parseDuration(parts[3]);
-  return [checkpoint, direction, threshold, duration].includes(null)
+  const every = parts.length === 5 ? parseEvery(parts[4]) : DEFAULT_EVERY;
+  return [checkpoint, direction, threshold, duration, every].includes(null)
     ? null
-    : { checkpoint, direction, threshold, duration };
+    : { checkpoint, direction, threshold, duration, every };
 }
 
 // Sent as Telegram HTML: a tap on <code> text copies it. < and > are written as &lt; and &gt;.
@@ -112,13 +127,15 @@ const GUIDE = [
   "<b>Or type it in one go:</b>",
   "<code>/monitor woodlands sgjb 60 2h</code>",
   "<code>/monitor tuas jbsg 45 90m</code>",
+  "<code>/monitor tuas jbsg 45 90m 30m</code>",
   "Tap a command above to copy it, then change the numbers.",
   "",
-  "<b>The four parts</b>",
+  "<b>The parts</b>",
   "1. Checkpoint: woodlands (red line) or tuas (black line)",
   "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)",
   "3. Minutes: 20 to 100. I alert you when the time is at or below this.",
   "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)",
+  "5. Update every (optional): how often I check and message you, from 5m to 60m, like 5m, 30m or 1h. Without it, every 15m.",
   "",
   "<b>Other commands</b>",
   "/status - show what I am watching and the latest reading",
@@ -127,18 +144,25 @@ const GUIDE = [
   "/pin - send this guide again and pin it in the chat",
   "",
   "<b>What you get</b>",
-  "A message after every 15-minute check, starting right away. " +
+  "A message after every check, starting right away, every 15 minutes unless you chose another interval. " +
     "Whenever the time is at or below your number you get a GO alert, with sound, on every check. " +
     "While it is above your number you get a quiet estimate instead. " +
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
 
 // Buttons under the message box. /monitor on its own opens the pick-from-buttons menu.
-const KEYBOARD = {
+const KEYBOARD_IDLE = {
   keyboard: [["/monitor"], ["/status", "/stop", "/help"]],
   resize_keyboard: true,
   is_persistent: true,
 };
+// While a watch is running: the commands that matter then.
+const KEYBOARD_ACTIVE = {
+  keyboard: [["/status", "/stop"], ["/monitor", "/help"]],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+const keyboardFor = (state) => (state.active ? KEYBOARD_ACTIVE : KEYBOARD_IDLE);
 
 async function loadState(env) {
   const raw = await env.STATE.get(STATE_KEY);
@@ -171,18 +195,21 @@ async function telegram(env, method, params, withChat = true) {
 }
 
 // silent = true delivers the message without a sound or buzz.
-async function send(env, text, silent = false) {
-  return telegram(env, "sendMessage", { text, disable_notification: silent });
+// keyboard replaces the button keyboard under the message box.
+async function send(env, text, silent = false, keyboard = null) {
+  const params = { text, disable_notification: silent };
+  if (keyboard) params.reply_markup = keyboard;
+  return telegram(env, "sendMessage", params);
 }
 
 // The guide, as HTML with the button keyboard. Returns the message id.
-async function sendGuide(env) {
-  return telegram(env, "sendMessage", { text: GUIDE, parse_mode: "HTML", reply_markup: KEYBOARD });
+async function sendGuide(env, state = { active: false }) {
+  return telegram(env, "sendMessage", { text: GUIDE, parse_mode: "HTML", reply_markup: keyboardFor(state) });
 }
 
 // Send the guide and pin it. In a group or channel the bot needs permission to pin.
-async function sendAndPin(env, text) {
-  const id = await sendGuide(env);
+async function sendAndPin(env, state) {
+  const id = await sendGuide(env, state);
   const pinned = typeof id === "number" &&
     (await telegram(env, "pinChatMessage", { message_id: id, disable_notification: true }));
   if (!pinned) {
@@ -225,8 +252,8 @@ async function runCheck(env, state) {
 }
 
 function describeState(state, now) {
-  if (!state.active) return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h";
-  let text = `Monitoring ${labelOf(state)}: alert when it is at or below ${state.threshold} min. An estimate every 15 min until ${untilLabel(state.until, now)} SGT.`;
+  if (!state.active) return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> [every] to start, e.g. /monitor woodlands sgjb 60 2h";
+  let text = `Monitoring ${labelOf(state)}: alert when it is at or below ${state.threshold} min. A message every ${state.every ?? DEFAULT_EVERY} min until ${untilLabel(state.until, now)} SGT.`;
   if (state.last) {
     const v = state.last.minutes >= 100 ? "100+" : state.last.minutes;
     text += `\nLatest: about ${v} min (chart time ~${state.last.chartTime}).`;
@@ -240,13 +267,14 @@ function describeState(state, now) {
 
 const THRESHOLD_CHOICES = [30, 40, 50, 60, 70, 80, 90, 100];
 const DURATION_CHOICES = ["30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"];
+const EVERY_CHOICES = ["5m", "10m", "15m", "30m", "1h"];
 
 const chunk = (items, n) => Array.from({ length: Math.ceil(items.length / n) }, (_, i) => items.slice(i * n, i * n + n));
 const menuData = (parts) => ["m", ...parts].join("|");
 
-// parts = the choices made so far, in order: checkpoint, direction, minutes. Returns { text, inline_keyboard }.
+// parts = the choices made so far, in order: checkpoint, direction, minutes, duration. Returns { text, inline_keyboard }.
 export function menu(parts) {
-  const [cp, dir, mins] = parts;
+  const [cp, dir, mins, dur] = parts;
   let text, rows;
   if (parts.length === 0) {
     text = "Which checkpoint?";
@@ -257,9 +285,14 @@ export function menu(parts) {
   } else if (parts.length === 2) {
     text = `${CHECKPOINTS[cp]} ${DIRECTIONS[dir]}: alert me when the time is at or below…`;
     rows = chunk(THRESHOLD_CHOICES.map((n) => ({ text: `${n} min`, callback_data: menuData([cp, dir, n]) })), 4);
-  } else {
+  } else if (parts.length === 3) {
     text = `${CHECKPOINTS[cp]} ${DIRECTIONS[dir]}, at or below ${mins} min: watch for how long?`;
     rows = chunk(DURATION_CHOICES.map((d) => ({ text: d, callback_data: menuData([cp, dir, mins, d]) })), 4);
+  } else {
+    text = `${CHECKPOINTS[cp]} ${DIRECTIONS[dir]}, at or below ${mins} min, for ${dur}: check and message me every…`;
+    // Only intervals no longer than the time being watched make sense.
+    const fits = EVERY_CHOICES.filter((e) => parseEvery(e) <= parseDuration(dur));
+    rows = chunk(fits.map((e) => ({ text: e, callback_data: menuData([cp, dir, mins, dur, e]) })), 5);
   }
   const nav = [];
   if (parts.length > 0) nav.push({ text: "« Back", callback_data: menuData(parts.slice(0, -1)) });
@@ -269,11 +302,12 @@ export function menu(parts) {
 
 // Check each choice in order. Returns the valid parts, or null if the button is out of date.
 export function parseMenuParts(parts) {
-  if (parts.length > 4) return null;
+  if (parts.length > 5) return null;
   if (parts.length > 0 && parseCheckpoint(parts[0]) === null) return null;
   if (parts.length > 1 && parseDirection(parts[1]) === null) return null;
   if (parts.length > 2 && parseThreshold(parts[2]) === null) return null;
   if (parts.length > 3 && parseDuration(parts[3]) === null) return null;
+  if (parts.length > 4 && (parseEvery(parts[4]) === null || parseEvery(parts[4]) > parseDuration(parts[3]))) return null;
   return parts;
 }
 
@@ -295,30 +329,34 @@ async function handleCallback(env, ctx, cq) {
   if (data === "x") return edit("Cancelled. Send /monitor to start again.");
   const parts = data.startsWith("m") ? parseMenuParts(data.split("|").slice(1).filter((p) => p !== "")) : null;
   if (parts === null) return edit("That menu is out of date. Send /monitor to start again.");
-  if (parts.length < 4) {
+  if (parts.length < 5) {
     const m = menu(parts);
     return edit(m.text, m.inline_keyboard);
   }
-  const [checkpoint, direction, threshold, duration] = parts;
+  const [checkpoint, direction, threshold, duration, every] = parts;
   const text = await startMonitor(env, ctx, {
     checkpoint,
     direction,
     threshold: Number(threshold),
     duration: parseDuration(duration),
+    every: parseEvery(every),
   });
-  return edit(text);
+  await edit(text);
+  // The inline menu cannot change the button keyboard, so send a short quiet message that does.
+  return send(env, "Use /status or /stop any time.", true, KEYBOARD_ACTIVE);
 }
 
 // ---------- Telegram commands ----------
 
 // Save the new session, start a check now, and return the confirmation text.
-async function startMonitor(env, ctx, { checkpoint, direction, threshold, duration }, sentAt) {
+async function startMonitor(env, ctx, { checkpoint, direction, threshold, duration, every }, sentAt) {
   const now = sgtNow();
   const until = (sentAt || now.epoch) + duration * 60; // counted from when you sent it
-  const next = { active: true, checkpoint, direction, threshold, until, below: null };
+  // slot: the check starting now counts as this interval's check, so the cron does not repeat it.
+  const next = { active: true, checkpoint, direction, threshold, until, every, slot: Math.floor(now.epoch / (every * 60)), below: null };
   await saveState(env, next);
   ctx.waitUntil(runCheck(env, next));
-  return `Monitoring started: ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]}. Every 15 min until ${untilLabel(until, now)} SGT, starting now, I will send a GO whenever it is at or below ${threshold} min, and a quiet estimate when it is above.`;
+  return `Monitoring started: ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]}. Every ${every} min until ${untilLabel(until, now)} SGT, starting now, I will send a GO whenever it is at or below ${threshold} min, and a quiet estimate when it is above.`;
 }
 
 async function handleCommand(env, ctx, cmd, arg, sentAt) {
@@ -331,17 +369,21 @@ async function handleCommand(env, ctx, cmd, arg, sentAt) {
     if (parsed === null) {
       return send(env, "Please send a checkpoint, a direction, a time and a duration, for example /monitor woodlands sgjb 60 2h\n" +
         "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).\n" +
+        "Optional last part, how often to check and message you: 5m to 60m, like /monitor woodlands sgjb 60 2h 30m. Without it, every 15m.\n" +
         "Or send /monitor on its own and pick from buttons.");
     }
-    return send(env, await startMonitor(env, ctx, parsed, sentAt));
+    if (parsed.every > parsed.duration) {
+      return send(env, `The update interval (${parsed.every}m) cannot be longer than the time you are watching (${parsed.duration}m).`);
+    }
+    return send(env, await startMonitor(env, ctx, parsed, sentAt), false, KEYBOARD_ACTIVE);
   }
   if (cmd === "stop") {
     await saveState(env, { active: false });
-    return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.");
+    return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.", false, KEYBOARD_IDLE);
   }
   if (cmd === "status") return send(env, describeState(state, now));
-  if (cmd === "pin") return sendAndPin(env);
-  return sendGuide(env); // /start, /help and anything else
+  if (cmd === "pin") return sendAndPin(env, state);
+  return sendGuide(env, state); // /start, /help and anything else
 }
 
 async function handleTelegram(request, env, ctx) {
@@ -367,7 +409,7 @@ async function handleTelegram(request, env, ctx) {
   }
   const parsed = parseCommand(msg.text);
   if (parsed) await handleCommand(env, ctx, parsed.cmd, parsed.arg, msg.date);
-  else await sendGuide(env);
+  else await sendGuide(env, await loadState(env));
   return new Response("ok");
 }
 
@@ -454,9 +496,15 @@ export async function scheduled(env) {
 
   if (now.epoch >= state.until) {
     await saveState(env, { active: false });
-    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.`);
+    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.`, false, KEYBOARD_IDLE);
     return;
   }
+  // Check once per interval, lined up with the clock (:00, :15, :30, :45 for 15 minutes),
+  // even though the cron runs every 5 minutes.
+  const slot = Math.floor(now.epoch / ((state.every ?? DEFAULT_EVERY) * 60));
+  if (state.slot === slot) return;
+  state.slot = slot;
+  await saveState(env, state);
   await runCheck(env, state);
 }
 

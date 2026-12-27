@@ -4,9 +4,10 @@ main = "src/index.js"
 compatibility_date = "2026-01-01"
 
 [triggers]
-# UTC, every 15 minutes around the clock. It does nothing unless you are monitoring,
+# UTC, every 5 minutes around the clock: the shortest update interval a user can choose.
+# It does nothing unless you are monitoring, checks only when the chosen interval is due,
 # and ends a session when its time is up.
-crons = ["*/15 * * * *"]
+crons = ["*/5 * * * *"]
 
 [[kv_namespaces]]
 binding = "STATE"

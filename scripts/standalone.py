@@ -28,7 +28,9 @@ MIN_THRESHOLD = 20             # the chart axis starts at 20
 MAX_THRESHOLD = 100            # ... and tops out at 100+
 MIN_DURATION = 15              # shortest monitoring time, in minutes
 MAX_DURATION = 24 * 60         # longest: 24 hours
-SLOT_SECONDS = 15 * 60         # how often the chart is checked while monitoring
+MIN_EVERY = 5                  # how often to check and update: 5 to 60 minutes
+MAX_EVERY = 60
+DEFAULT_EVERY = 15             # the chart itself changes about every 15 minutes
 
 CHECKPOINTS = {"woodlands": "Woodlands", "tuas": "Tuas"}
 DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
@@ -43,13 +45,16 @@ GUIDE = (
     "<b>Or type your own:</b>\n"
     "<code>/monitor woodlands sgjb 60 2h</code>\n"
     "<code>/monitor tuas jbsg 45 90m</code>\n"
+    "<code>/monitor tuas jbsg 45 90m 30m</code>\n"
     "Tap a command above to copy it, then change the numbers.\n"
     "\n"
-    "<b>The four parts</b>\n"
+    "<b>The parts</b>\n"
     "1. Checkpoint: woodlands (red line) or tuas (black line)\n"
     "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)\n"
     "3. Minutes: 20 to 100. I alert you when the time is at or below this.\n"
     "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)\n"
+    "5. Update every (optional): how often I check and message you, from 5m to 60m, like 5m, 30m or 1h. "
+    "Without it, every 15m.\n"
     "\n"
     "<b>Other commands</b>\n"
     "/status - show what I am watching and the latest reading\n"
@@ -58,15 +63,15 @@ GUIDE = (
     "/pin - send this guide again and pin it in the chat\n"
     "\n"
     "<b>What you get</b>\n"
-    "A message after every 15-minute check, starting right away. "
+    "A message after every check, starting right away, every 15 minutes unless you chose another interval. "
     "Whenever the time is at or below your number you get a GO alert, with sound, on every check. "
     "While it is above your number you get a quiet estimate instead. "
     "Times are read from the chart image, so they are approximate."
 )
 HELP = GUIDE
 
-# One-tap buttons under the message box.
-KEYBOARD = {
+# One-tap buttons under the message box. Before a watch starts: ready-made commands.
+KEYBOARD_IDLE = {
     "keyboard": [
         ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
         ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
@@ -75,6 +80,16 @@ KEYBOARD = {
     "resize_keyboard": True,
     "is_persistent": True,
 }
+# While a watch is running: the commands that matter then.
+KEYBOARD_ACTIVE = {
+    "keyboard": [["/status", "/stop"], ["/help"]],
+    "resize_keyboard": True,
+    "is_persistent": True,
+}
+
+
+def keyboard_for(state: dict) -> dict:
+    return KEYBOARD_ACTIVE if state.get("active") else KEYBOARD_IDLE
 
 
 # ---------- helpers ----------
@@ -121,24 +136,37 @@ def parse_direction(text: str):
     return t if t in DIRECTIONS else None
 
 
-def parse_duration(text: str):
-    """'90m', '2h', '1h30m' -> minutes, or None if invalid or out of range."""
+def parse_span(text: str):
+    """'90m', '2h', '1h30m' -> minutes, or None if it is not a time span."""
     m = re.fullmatch(r"(?:(\d{1,2})h)?(?:(\d{1,4})m)?", text.lower())
     if not m or not (m.group(1) or m.group(2)):
         return None
-    total = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
-    return total if MIN_DURATION <= total <= MAX_DURATION else None
+    return int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
+
+
+def parse_duration(text: str):
+    """How long to watch: 15 minutes to 24 hours, or None."""
+    total = parse_span(text)
+    return total if total is not None and MIN_DURATION <= total <= MAX_DURATION else None
+
+
+def parse_every(text: str):
+    """How often to check and update: 5 to 60 minutes, or None."""
+    total = parse_span(text)
+    return total if total is not None and MIN_EVERY <= total <= MAX_EVERY else None
 
 
 def parse_monitor(arg: str):
-    """'woodlands sgjb 60 2h' or 'tuas jbsg 45 for 90m' -> (checkpoint, direction, threshold, minutes), or None."""
-    parts = arg.lower().split()
-    if len(parts) == 5 and parts[3] == "for":
-        parts = parts[:3] + parts[4:]
-    if len(parts) != 4:
+    """'woodlands sgjb 60 2h [30m]' -> (checkpoint, direction, threshold, duration, every), or None.
+
+    The words "for" and "every" are optional: 'tuas jbsg 45 for 90m every 30m'.
+    """
+    parts = [p for p in arg.lower().split() if p not in ("for", "every")]
+    if len(parts) not in (4, 5):
         return None
+    every = parse_every(parts[4]) if len(parts) == 5 else DEFAULT_EVERY
     parsed = (parse_checkpoint(parts[0]), parse_direction(parts[1]),
-              parse_threshold(parts[2]), parse_duration(parts[3]))
+              parse_threshold(parts[2]), parse_duration(parts[3]), every)
     return None if None in parsed else parsed
 
 
@@ -179,30 +207,33 @@ def telegram(method: str, params: dict):
         raise RuntimeError(f"Telegram {method} failed") from None
 
 
-def send(text: str, silent: bool = False) -> None:
-    """Send a Telegram message. silent=True delivers it without a sound or buzz."""
+def send(text: str, silent: bool = False, keyboard: dict = None) -> None:
+    """Send a Telegram message. silent=True delivers it without a sound or buzz.
+    keyboard replaces the button keyboard under the message box."""
+    params = {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text, "disable_notification": silent}
+    if keyboard:
+        params["reply_markup"] = keyboard
     try:
-        telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text,
-                                 "disable_notification": silent})
+        telegram("sendMessage", params)
     except RuntimeError as e:
         print(e, file=sys.stderr)
 
 
-def send_guide(text: str = None) -> "int | None":
+def send_guide(text: str = None, keyboard: dict = None) -> "int | None":
     """Send the guide with the button keyboard. Returns the message id."""
     try:
         r = telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text or GUIDE,
-                                     "parse_mode": "HTML", "reply_markup": KEYBOARD})
+                                     "parse_mode": "HTML", "reply_markup": keyboard or KEYBOARD_IDLE})
         return r.get("message_id")
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return None
 
 
-def send_and_pin(text: str = None) -> None:
+def send_and_pin(text: str = None, keyboard: dict = None) -> None:
     """Send the guide and pin it. In a group or channel the bot needs permission to pin."""
     chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
-    message_id = send_guide(text)
+    message_id = send_guide(text, keyboard)
     try:
         if message_id is None:
             raise RuntimeError("no message to pin")
@@ -218,9 +249,10 @@ _real_send = send
 
 def describe(state: dict, now: dict) -> str:
     if not state.get("active"):
-        return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h"
+        return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> [every] to start, e.g. /monitor woodlands sgjb 60 2h"
     text = (f"Monitoring {label_of(state)}: alert when it is at or below "
-            f"{state['threshold']} min. An estimate every 15 min until {until_label(state['until'], now)} SGT.")
+            f"{state['threshold']} min. A message every {state.get('every', DEFAULT_EVERY)} min until "
+            f"{until_label(state['until'], now)} SGT.")
     last = state.get("last")
     if last:
         v = "100+" if last["minutes"] >= 100 else last["minutes"]
@@ -239,27 +271,32 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
             send("Please send a checkpoint, a direction, a time and a duration, for example "
                  "/monitor woodlands sgjb 60 2h\n"
                  "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. "
-                 "Duration: 15m to 24h (like 90m, 2h or 1h30m).")
+                 "Duration: 15m to 24h (like 90m, 2h or 1h30m).\n"
+                 "Optional last part, how often to check and message you: 5m to 60m, like "
+                 "/monitor woodlands sgjb 60 2h 30m. Without it, every 15m.")
             return
-        checkpoint, direction, threshold, duration = parsed
+        checkpoint, direction, threshold, duration, every = parsed
+        if every > duration:
+            send(f"The update interval ({every}m) cannot be longer than the time you are watching ({duration}m).")
+            return
         until = int(at or now["epoch"]) + duration * 60  # counted from when you sent it
         state.clear()
         state.update({"active": True, "checkpoint": checkpoint, "direction": direction, "threshold": threshold,
-                      "until": until, "below": None})
-        send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every 15 min until "
+                      "until": until, "every": every, "below": None})
+        send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every {every} min until "
              f"{until_label(until, now)} SGT, starting now, I will send a GO whenever it is at or below "
-             f"{threshold} min, and a quiet estimate when it is above.")
+             f"{threshold} min, and a quiet estimate when it is above.", keyboard=KEYBOARD_ACTIVE)
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
         state["active"] = False
-        send("Monitoring stopped." if was else "Monitoring was not on.")
+        send("Monitoring stopped." if was else "Monitoring was not on.", keyboard=KEYBOARD_IDLE)
     elif cmd == "status":
         send(describe(state, now))
     elif cmd == "pin":
-        (pin or send_and_pin)(GUIDE)
+        (pin or send_and_pin)(GUIDE, keyboard=keyboard_for(state))
     else:  # /start, /help and anything else
-        (guide or send)(HELP)
+        (guide or send)(HELP, keyboard=keyboard_for(state))
 
 
 def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=None, guide=None) -> bool:
@@ -294,7 +331,7 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
             if parsed:
                 handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin, guide=guide)
             else:
-                (guide or send)(HELP)
+                (guide or send)(HELP, keyboard=keyboard_for(state))
 
     due = False
     if state.get("active"):
@@ -303,11 +340,12 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
             state.clear()
             state["active"] = False
             send(f"Monitoring ended ({until_label(until, now)} reached). "
-                 "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.")
+                 "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.",
+                 keyboard=KEYBOARD_IDLE)
         else:
-            # The chart only changes every 15 minutes, so check once per slot even if
-            # this runs more often (for example every minute). A new /monitor checks at once.
-            slot = now["epoch"] // SLOT_SECONDS
+            # Check once per interval even if this runs more often (for example every minute).
+            # A new /monitor checks at once. Intervals line up with the clock: :00, :15, :30, :45 for 15.
+            slot = now["epoch"] // (state.get("every", DEFAULT_EVERY) * 60)
             due = state.get("slot") != slot
             state["slot"] = slot
     state["offset"] = new_offset

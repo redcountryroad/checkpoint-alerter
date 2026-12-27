@@ -1,17 +1,18 @@
 # Checkpoint alerter
 
-Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you after every 15-minute check: a GO alert, with sound, whenever the time is at or below your number, and a quiet estimate when it is above.
+Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you after every check, every 15 minutes unless you pick another interval from 5 to 60 minutes: a GO alert, with sound, whenever the time is at or below your number, and a quiet estimate when it is above.
 
 ```
 /monitor woodlands sgjb 60 2h   Woodlands, SG to JB: alert me at 60 min or less, watch 2 hours
 /monitor tuas jbsg 45 90m       Tuas, JB to SG: alert me at 45 min or less, watch 90 minutes
+/monitor tuas jbsg 45 90m 30m   the same, but check and message me every 30 minutes
 /status                         show the setting and the latest reading
 /stop                           stop watching
 /help                           show the guide
 /pin                            send the guide again and pin it in the chat
 ```
 
-Format: `/monitor <checkpoint> <direction> <minutes> <duration>`. All four are required, in this order.
+Format: `/monitor <checkpoint> <direction> <minutes> <duration> [every]`. The first four are required, in this order. The last one is optional.
 
 | Part | Allowed |
 |---|---|
@@ -19,13 +20,16 @@ Format: `/monitor <checkpoint> <direction> <minutes> <duration>`. All four are r
 | Direction | `sgjb` (SG to JB) or `jbsg` (JB to SG). `sg-jb` and `jb-sg` also work |
 | Minutes | 20 to 100, the range the chart shows |
 | Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
+| Every (optional) | How often to check and message you: `5m` to `60m` (also `1h`), for example `30m`. Without it, every 15 minutes. It cannot be longer than the duration. The word `every` is optional |
 
 **Buttons instead of typing.** Send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. What the keyboard does depends on the mode:
 
-- **Mode B (Cloudflare Worker): a full button menu.** Tap `/monitor` on its own and the bot asks, one message that updates in place: checkpoint (Woodlands or Tuas), direction (SG to JB or JB to SG), minutes (30 to 100) and duration (30m to 12h). The last tap starts watching. Every step has Back and Cancel. It answers instantly, so it feels like an app.
-- **Mode A (cron-job.org): four one-tap presets.** Each button starts a 2-hour watch at 60 minutes or less for one checkpoint and direction, plus `/status`, `/stop` and `/help`. A step-by-step menu is not offered here, because every tap would wait up to 15 minutes for the next workflow run.
+- **Mode B (Cloudflare Worker): a full button menu.** Tap `/monitor` on its own and the bot asks, one message that updates in place: checkpoint (Woodlands or Tuas), direction (SG to JB or JB to SG), minutes (30 to 100), duration (30m to 12h) and how often to update (5m to 1h). The last tap starts watching. Every step has Back and Cancel. It answers instantly, so it feels like an app.
+- **Mode A (cron-job.org): four one-tap presets.** Each button starts a 2-hour watch at 60 minutes or less for one checkpoint and direction, plus `/status`, `/stop` and `/help`. They use the default 15-minute interval. A step-by-step menu is not offered here, because every tap would wait up to 15 minutes for the next workflow run.
 
 In both modes you can still type a full command, and in the guide a tap on a sample command copies it.
+
+**The keyboard follows your watch.** Once a watch starts, the buttons switch to `/status` and `/stop` (plus `/help`, and `/monitor` in mode B). After `/stop`, or when the time is up, they switch back to the start buttons.
 
 **Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
@@ -34,12 +38,12 @@ Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. Th
 ## How it works
 
 1. You send `/monitor woodlands sgjb 60 2h` to your Telegram bot.
-2. Every 15 minutes, around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
+2. Every minute (or every 5 or 15 minutes, see the setup below), around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
 3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid line for the checkpoint you chose: red for Woodlands, black for Tuas (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below. The dotted lines are last week and are ignored.
 4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. Whenever the time is at or below your threshold, that message is a GO alert.
 
 Rules, the same in both modes below:
-- **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next 15-minute check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
+- **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
 - **GO whenever the condition is met.** After every check where the time is at or below your threshold you get `GO: Woodlands SG to JB is about 55 min (chart time ~14:30), at or below your 60 min. 3 min lower than the last check.` It makes a sound, on every check, not only the first.
 - **A quiet estimate otherwise.** After every check where the time is above your threshold you get `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking.` It arrives without a sound or buzz. The first check, right after `/monitor`, follows the same rules.
 - **One session at a time.** A new `/monitor` replaces the old one.
@@ -49,14 +53,14 @@ Rules, the same in both modes below:
 
 ## Choose a mode
 
-Who starts the workflow every 15 minutes, and where the state lives, is the only difference.
+Who starts the workflow, and where the state lives, is the only difference.
 
 | | **A. GitHub-only + cron-job.org** | **B. Cloudflare Worker** |
 |---|---|---|
 | Timer | [cron-job.org](https://cron-job.org) calls the GitHub API | The Worker's own free cron trigger |
-| Telegram commands | Read by the workflow every 15 min, so up to 15 min delay | Answered instantly by the Worker |
+| Telegram commands | Read by the workflow on every run: about a minute if the job runs every minute, up to 15 min if every 15 | Answered instantly by the Worker |
 | State | `state/monitor.json` in this repo (visible if the repo is public) | Cloudflare KV, private |
-| Runs while idle | 96 short runs a day (every 15 min) or 1,440 (every minute), free in a public repo | None |
+| Runs while idle | 96 short runs a day (every 15 min), 288 (every 5 min) or 1,440 (every minute), free in a public repo | None |
 | Accounts needed | GitHub, Telegram, cron-job.org | GitHub, Telegram, Cloudflare |
 
 Use **one** mode per bot. Both read Telegram updates, so they cannot run together on the same bot. Pick A for the least setup, or B for instant replies and no idle runs.
@@ -74,10 +78,10 @@ These are the choices the project was built around.
 | Checkpoints | `woodlands` (red line) and `tuas` (black line) |
 | Directions | `sgjb` (SG to JB, top graph) and `jbsg` (JB to SG, bottom graph) |
 | Threshold | 20 to 100 minutes, the range the chart shows. A GO is sent on every check where the reading is at or below it |
-| Updates | A message after every 15-minute check, starting with the first. At or below your threshold: a GO alert with sound, every check. Above it: a quiet estimate. Silence means a problem |
+| Updates | A message after every check, every 15 minutes by default or the 5 to 60 minutes the user chose, starting with the first. At or below your threshold: a GO alert with sound, every check. Above it: a quiet estimate. Silence means a problem |
 | Duration | Chosen by the user each time: 15 minutes to 24 hours, counted from when the command was sent. No fixed daily window |
-| Check rate | One chart check per 15-minute slot, around the clock while monitoring. The chart changes every 15 minutes |
-| Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every 15 minutes or every minute. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |
+| Check rate | User-chosen: 5 to 60 minutes (default 15), lined up with the clock, around the clock while monitoring. The chart itself changes about every 15 minutes, so intervals under 15 minutes can repeat the same reading, which the message shows as "Same as the last check" |
+| Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every minute (needed for intervals under 15 minutes) or every 15 minutes. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |
 | Runner | `ubuntu-24.04`, pinned. `ubuntu-latest` moved to 26.04, which this Playwright version does not support |
 | Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived as `chart/<date>/<date>_<time>.png`. In the reference setup they go to a separate private repo, so the public repo shows no capture times or charts |
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
@@ -136,7 +140,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 1. In cron-job.org **Settings**, set the timezone to `Asia/Singapore`.
 2. **Create cronjob**:
    - **URL:** `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture-checkpoint.yml/dispatches`
-   - **Schedule:** either pick **Every 15 minutes**, or choose **Custom** with every day of the month, every month, all days of the week, every hour and minutes 0, 15, 30 and 45. In cron terms: `*/15 * * * *`. Do not limit the hours: a session can start at any time.
+   - **Schedule:** pick **Every 1 minute** (`* * * * *`), which lets users choose any interval from 5 to 60 minutes and gets commands answered in about a minute. **Every 15 minutes** (`*/15 * * * *`) also works if you only need the 15-minute default. Do not limit the hours: a session can start at any time.
    - **Advanced → Request method:** `POST`
    - **Headers:**
      - `Authorization: Bearer <your GitHub token from step 2>`
@@ -147,7 +151,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
    - Turn on **Notify on failure**.
 3. Use **Test run**. HTTP **204** means success, and a run appears in the repo's **Actions** tab.
 
-**Faster replies (optional).** Set the job to every minute (`* * * * *`). The bot then answers your commands within about a minute. It still checks the chart only once per 15-minute slot, because the chart only changes every 15 minutes, so captures and alerts are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
+**Match the job to the intervals you offer.** The job decides how often the bot can act, so it must run at least as often as the shortest interval a user can pick. For 5-minute updates, run the job every minute (`* * * * *`, recommended) or every 5 minutes (`*/5 * * * *`). If the job runs every 15 minutes, a 5-minute or 10-minute choice still only gets a check every 15. Running every minute also makes the bot answer your commands within about a minute. The chart is checked only when the chosen interval is due, so captures are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
 
 ### A4. Use it
 Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply (about a minute if you set the job to run every minute). When monitoring is off, each run takes a few seconds and does not install or open a browser.
@@ -156,7 +160,7 @@ The first run after setup ignores any messages already waiting for the bot (to a
 
 ## Mode B: Cloudflare Worker
 
-Needs Node.js and a free Cloudflare account.
+Needs Node.js and a free Cloudflare account. The Worker's cron runs every 5 minutes (set in `worker/wrangler.example.toml`), the shortest interval a user can pick.
 
 ### B1. Deploy the Worker
 From the `worker/` folder:
