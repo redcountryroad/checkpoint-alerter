@@ -6,12 +6,12 @@
   "every": 10,
   "last": {
     "at": "05:45",
-    "chartTime": "05:15",
-    "minutes": 25
+    "chartTime": "05:30",
+    "minutes": 24
   },
   "offset": 626171110,
   "readWarned": false,
-  "slot": 2997346,
+  "slot": 2997347,
   "staleWarned": false,
   "threshold": 60,
   "until": 1798429887
