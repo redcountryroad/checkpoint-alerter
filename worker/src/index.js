@@ -1,6 +1,6 @@
 // Cloudflare Worker: Telegram commands + scheduler + alert logic.
 //
-//   Telegram  --/monitor sgjb 60 2h-->  POST /telegram   (webhook, secret-token checked)
+//   Telegram  --/monitor woodlands sgjb 60 2h-->  POST /telegram   (webhook, secret-token checked)
 //   Cron (every 15 min) --> starts the GitHub capture workflow, only while monitoring
 //   GitHub workflow --> POST /report {readings}  (shared secret)
 //                   --> Worker messages Telegram when the time drops to the threshold
@@ -16,6 +16,7 @@ const MIN_DURATION = 15;              // shortest monitoring time, in minutes
 const MAX_DURATION = 24 * 60;         // longest: 24 hours
 const STATE_KEY = "state";
 const WORKFLOW_FILE = "capture-checkpoint.yml";
+const CHECKPOINTS = { woodlands: "Woodlands", tuas: "Tuas" };
 const DIRECTIONS = { sgjb: "SG to JB", jbsg: "JB to SG" };
 
 // ---------- helpers ----------
@@ -65,6 +66,15 @@ export function parseThreshold(arg) {
   return n >= MIN_THRESHOLD && n <= MAX_THRESHOLD ? n : null;
 }
 
+export function parseCheckpoint(text) {
+  const t = String(text).toLowerCase();
+  return t in CHECKPOINTS ? t : null;
+}
+
+export function labelOf(state) {
+  return `${CHECKPOINTS[state.checkpoint ?? "woodlands"]} ${DIRECTIONS[state.direction]}`;
+}
+
 // "sgjb", "SG-JB", "sg2jb" -> "sgjb"; "jbsg" likewise; anything else -> null.
 export function parseDirection(text) {
   const t = String(text).toLowerCase().replace(/[-_]/g, "").replace(/2/g, "to").replace(/to/g, "");
@@ -79,25 +89,43 @@ export function parseDuration(text) {
   return total >= MIN_DURATION && total <= MAX_DURATION ? total : null;
 }
 
-// "sgjb 60 2h" or "jbsg 45 for 90m" -> { direction, threshold, duration }, or null.
+// "woodlands sgjb 60 2h" or "tuas jbsg 45 for 90m" -> { checkpoint, direction, threshold, duration }, or null.
 export function parseMonitor(arg) {
   let parts = String(arg).toLowerCase().split(/\s+/).filter(Boolean);
-  if (parts.length === 4 && parts[2] === "for") parts = [parts[0], parts[1], parts[3]];
-  if (parts.length !== 3) return null;
-  const direction = parseDirection(parts[0]);
-  const threshold = parseThreshold(parts[1]);
-  const duration = parseDuration(parts[2]);
-  return direction === null || threshold === null || duration === null ? null : { direction, threshold, duration };
+  if (parts.length === 5 && parts[3] === "for") parts = [parts[0], parts[1], parts[2], parts[4]];
+  if (parts.length !== 4) return null;
+  const checkpoint = parseCheckpoint(parts[0]);
+  const direction = parseDirection(parts[1]);
+  const threshold = parseThreshold(parts[2]);
+  const duration = parseDuration(parts[3]);
+  return [checkpoint, direction, threshold, duration].includes(null)
+    ? null
+    : { checkpoint, direction, threshold, duration };
 }
 
-const HELP =
-  "Commands:\n" +
-  "/monitor <direction> <minutes> <duration> - tell me when Woodlands is at or below that time.\n" +
-  "Direction: sgjb (SG to JB) or jbsg (JB to SG). Minutes: 20 to 100. " +
-  "Duration: how long to watch, e.g. 90m, 2h or 1h30m (15 minutes to 24 hours).\n" +
-  "Examples: /monitor sgjb 60 2h, /monitor jbsg 45 90m\n" +
-  "/stop - stop monitoring\n" +
-  "/status - show the current setting and latest reading";
+const GUIDE = [
+  "Checkpoint Alerter guide",
+  "",
+  "Send: /monitor <checkpoint> <direction> <minutes> <duration>",
+  "1. Checkpoint: woodlands or tuas",
+  "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)",
+  "3. Minutes: 20 to 100. I alert you when the time is at or below this.",
+  "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)",
+  "",
+  "Examples:",
+  "/monitor woodlands sgjb 60 2h",
+  "/monitor tuas jbsg 45 90m",
+  "",
+  "Other commands:",
+  "/status - show what I am watching and the latest reading",
+  "/stop - stop watching",
+  "/help - show this guide",
+  "/pin - send this guide again and pin it in the chat",
+  "",
+  "I check every 15 minutes and alert once each time the time drops to your number. " +
+    "Times are read from the chart image, so they are approximate.",
+].join("\n");
+const HELP = GUIDE;
 
 async function loadState(env) {
   const raw = await env.STATE.get(STATE_KEY);
@@ -108,17 +136,39 @@ async function saveState(env, state) {
   await env.STATE.put(STATE_KEY, JSON.stringify(state));
 }
 
-async function send(env, text) {
+// Returns the sent message's id, or null if it failed.
+async function telegram(env, method, params) {
   try {
-    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: Number(env.TELEGRAM_CHAT_ID), text }),
+      body: JSON.stringify({ chat_id: Number(env.TELEGRAM_CHAT_ID), ...params }),
     });
-    if (!r.ok) console.error("Telegram sendMessage failed:", r.status);
+    if (!r.ok) {
+      console.error(`Telegram ${method} failed:`, r.status);
+      return null;
+    }
+    const data = await r.json().catch(() => ({}));
+    return data?.result?.message_id ?? true;
   } catch {
     // Never log the error object: it can contain the request URL, which has the token.
-    console.error("Telegram sendMessage failed (network)");
+    console.error(`Telegram ${method} failed (network)`);
+    return null;
+  }
+}
+
+async function send(env, text) {
+  return telegram(env, "sendMessage", { text });
+}
+
+// Send a message and pin it. In a group or channel the bot needs permission to pin.
+async function sendAndPin(env, text) {
+  const id = await send(env, text);
+  const pinned = typeof id === "number" &&
+    (await telegram(env, "pinChatMessage", { message_id: id, disable_notification: true }));
+  if (!pinned) {
+    await send(env, "I could not pin the guide. Pin it yourself: press and hold the message above, then choose Pin. " +
+      "In a group or channel, make the bot an admin that can pin messages.");
   }
 }
 
@@ -156,8 +206,8 @@ async function runCheck(env, state) {
 }
 
 function describeState(state, now) {
-  if (!state.active) return "Not monitoring. Send /monitor <direction> <minutes> <duration> to start, e.g. /monitor sgjb 60 2h";
-  let text = `Monitoring Woodlands ${DIRECTIONS[state.direction]}: alert when it is at or below ${state.threshold} min. Checking every 15 min until ${untilLabel(state.until, now)} SGT.`;
+  if (!state.active) return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h";
+  let text = `Monitoring ${labelOf(state)}: alert when it is at or below ${state.threshold} min. Checking every 15 min until ${untilLabel(state.until, now)} SGT.`;
   if (state.last) {
     const v = state.last.minutes >= 100 ? "100+" : state.last.minutes;
     text += `\nLatest: about ${v} min (chart time ~${state.last.chartTime}).`;
@@ -176,14 +226,14 @@ async function handleCommand(env, ctx, cmd, arg, sentAt) {
   if (cmd === "monitor") {
     const parsed = parseMonitor(arg);
     if (parsed === null) {
-      return send(env, "Please send a direction, a time and a duration, for example /monitor sgjb 60 2h\n" +
-        "Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).");
+      return send(env, "Please send a checkpoint, a direction, a time and a duration, for example /monitor woodlands sgjb 60 2h\n" +
+        "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).");
     }
-    const { direction, threshold, duration } = parsed;
+    const { checkpoint, direction, threshold, duration } = parsed;
     const until = (sentAt || now.epoch) + duration * 60; // counted from when you sent it
-    const next = { active: true, direction, threshold, until, below: null };
+    const next = { active: true, checkpoint, direction, threshold, until, below: null };
     await saveState(env, next);
-    await send(env, `Monitoring started: I will alert you when Woodlands ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`);
+    await send(env, `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`);
     ctx.waitUntil(runCheck(env, next));
     return;
   }
@@ -192,6 +242,7 @@ async function handleCommand(env, ctx, cmd, arg, sentAt) {
     return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.");
   }
   if (cmd === "status") return send(env, describeState(state, now));
+  if (cmd === "pin") return sendAndPin(env, GUIDE);
   return send(env, HELP); // /start, /help and anything else
 }
 
@@ -218,16 +269,17 @@ async function handleTelegram(request, env, ctx) {
 
 // ---------- GitHub workflow report ----------
 
-// report = { ok, readings: { sgjb: {minutes, chart_hours}, jbsg: {...} }, errors: { jbsg: "..." }, error }
+// report = { ok, readings: { "woodlands/sgjb": {minutes, chart_hours}, ... }, errors: { "tuas/jbsg": "..." }, error }
 export async function applyReport(env, report, nowOverride) {
   const now = nowOverride || sgtNow();
   const state = await loadState(env);
   if (!state.active) return "ignored";
-  const label = DIRECTIONS[state.direction];
+  const label = labelOf(state);
+  const key = `${state.checkpoint ?? "woodlands"}/${state.direction}`;
 
-  const reading = report.ok ? report.readings?.[state.direction] : null;
+  const reading = report.ok ? report.readings?.[key] : null;
   if (!reading) {
-    const why = !report.ok ? report.error : report.errors?.[state.direction];
+    const why = !report.ok ? report.error : report.errors?.[key];
     if (!state.readWarned) {
       state.readWarned = true;
       await saveState(env, state);
@@ -259,7 +311,7 @@ export async function applyReport(env, report, nowOverride) {
   await saveState(env, state);
   if (shouldAlert) {
     const v = minutes >= 100 ? "100+" : minutes;
-    await send(env, `GO: Woodlands ${label} is about ${v} min (chart time ~${clock(hours)}), at or below your ${state.threshold} min.`);
+    await send(env, `GO: ${label} is about ${v} min (chart time ~${clock(hours)}), at or below your ${state.threshold} min.`);
     return "alerted";
   }
   return below ? "still below" : "above";
@@ -288,7 +340,7 @@ export async function scheduled(env) {
 
   if (now.epoch >= state.until) {
     await saveState(env, { active: false });
-    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <direction> <minutes> <duration> to start again.`);
+    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.`);
     return;
   }
   await runCheck(env, state);

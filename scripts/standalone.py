@@ -29,17 +29,32 @@ MAX_THRESHOLD = 100            # ... and tops out at 100+
 MIN_DURATION = 15              # shortest monitoring time, in minutes
 MAX_DURATION = 24 * 60         # longest: 24 hours
 
+CHECKPOINTS = {"woodlands": "Woodlands", "tuas": "Tuas"}
 DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
 
-HELP = (
-    "Commands:\n"
-    "/monitor <direction> <minutes> <duration> - tell me when Woodlands is at or below that time.\n"
-    "Direction: sgjb (SG to JB) or jbsg (JB to SG). Minutes: 20 to 100. "
-    "Duration: how long to watch, e.g. 90m, 2h or 1h30m (15 minutes to 24 hours).\n"
-    "Examples: /monitor sgjb 60 2h, /monitor jbsg 45 90m\n"
-    "/stop - stop monitoring\n"
-    "/status - show the current setting and latest reading"
+GUIDE = (
+    "Checkpoint Alerter guide\n"
+    "\n"
+    "Send: /monitor <checkpoint> <direction> <minutes> <duration>\n"
+    "1. Checkpoint: woodlands or tuas\n"
+    "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)\n"
+    "3. Minutes: 20 to 100. I alert you when the time is at or below this.\n"
+    "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)\n"
+    "\n"
+    "Examples:\n"
+    "/monitor woodlands sgjb 60 2h\n"
+    "/monitor tuas jbsg 45 90m\n"
+    "\n"
+    "Other commands:\n"
+    "/status - show what I am watching and the latest reading\n"
+    "/stop - stop watching\n"
+    "/help - show this guide\n"
+    "/pin - send this guide again and pin it in the chat\n"
+    "\n"
+    "I check every 15 minutes and alert once each time the time drops to your number. "
+    "Times are read from the chart image, so they are approximate."
 )
+HELP = GUIDE
 
 
 # ---------- helpers ----------
@@ -75,6 +90,11 @@ def parse_threshold(arg: str):
     return n if MIN_THRESHOLD <= n <= MAX_THRESHOLD else None
 
 
+def parse_checkpoint(text: str):
+    t = text.lower()
+    return t if t in CHECKPOINTS else None
+
+
 def parse_direction(text: str):
     """'sgjb', 'SG-JB', 'sg2jb' -> 'sgjb'; 'jbsg' likewise; anything else -> None."""
     t = re.sub(r"[-_]", "", text.lower()).replace("2", "to").replace("to", "")
@@ -91,16 +111,19 @@ def parse_duration(text: str):
 
 
 def parse_monitor(arg: str):
-    """'sgjb 60 2h' or 'jbsg 45 for 90m' -> (direction, threshold, minutes), or None if invalid."""
+    """'woodlands sgjb 60 2h' or 'tuas jbsg 45 for 90m' -> (checkpoint, direction, threshold, minutes), or None."""
     parts = arg.lower().split()
-    if len(parts) == 4 and parts[2] == "for":
-        parts = parts[:2] + parts[3:]
-    if len(parts) != 3:
+    if len(parts) == 5 and parts[3] == "for":
+        parts = parts[:3] + parts[4:]
+    if len(parts) != 4:
         return None
-    direction, threshold, duration = parse_direction(parts[0]), parse_threshold(parts[1]), parse_duration(parts[2])
-    if direction is None or threshold is None or duration is None:
-        return None
-    return direction, threshold, duration
+    parsed = (parse_checkpoint(parts[0]), parse_direction(parts[1]),
+              parse_threshold(parts[2]), parse_duration(parts[3]))
+    return None if None in parsed else parsed
+
+
+def label_of(state: dict) -> str:
+    return f"{CHECKPOINTS[state.get('checkpoint', 'woodlands')]} {DIRECTIONS[state['direction']]}"
 
 
 def load_state() -> dict:
@@ -143,10 +166,22 @@ def send(text: str) -> None:
         print(e, file=sys.stderr)
 
 
+def send_and_pin(text: str) -> None:
+    """Send a message and pin it. In a group or channel the bot needs permission to pin."""
+    chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
+    try:
+        message_id = telegram("sendMessage", {"chat_id": chat_id, "text": text})["message_id"]
+        telegram("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": True})
+    except (RuntimeError, KeyError, TypeError) as e:
+        print(e, file=sys.stderr)
+        send("I could not pin the guide. Pin it yourself: press and hold the message above, then choose Pin. "
+             "In a group or channel, make the bot an admin that can pin messages.")
+
+
 def describe(state: dict, now: dict) -> str:
     if not state.get("active"):
-        return "Not monitoring. Send /monitor <direction> <minutes> <duration> to start, e.g. /monitor sgjb 60 2h"
-    text = (f"Monitoring Woodlands {DIRECTIONS[state['direction']]}: alert when it is at or below "
+        return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h"
+    text = (f"Monitoring {label_of(state)}: alert when it is at or below "
             f"{state['threshold']} min. Checking every 15 min until {until_label(state['until'], now)} SGT.")
     last = state.get("last")
     if last:
@@ -159,19 +194,21 @@ def describe(state: dict, now: dict) -> str:
 
 # ---------- Telegram commands ----------
 
-def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None) -> None:
+def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None, pin=None) -> None:
     if cmd == "monitor":
         parsed = parse_monitor(arg)
         if parsed is None:
-            send("Please send a direction, a time and a duration, for example /monitor sgjb 60 2h\n"
-                 "Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).")
+            send("Please send a checkpoint, a direction, a time and a duration, for example "
+                 "/monitor woodlands sgjb 60 2h\n"
+                 "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. "
+                 "Duration: 15m to 24h (like 90m, 2h or 1h30m).")
             return
-        direction, threshold, duration = parsed
+        checkpoint, direction, threshold, duration = parsed
         until = int(at or now["epoch"]) + duration * 60  # counted from when you sent it
         state.clear()
-        state.update({"active": True, "direction": direction, "threshold": threshold,
+        state.update({"active": True, "checkpoint": checkpoint, "direction": direction, "threshold": threshold,
                       "until": until, "below": None})
-        send(f"Monitoring started: I will alert you when Woodlands {DIRECTIONS[direction]} is at or below "
+        send(f"Monitoring started: I will alert you when {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]} is at or below "
              f"{threshold} min. Checking now, then every 15 min until {until_label(until, now)} SGT.")
     elif cmd == "stop":
         was = state.get("active")
@@ -180,11 +217,13 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
         send("Monitoring stopped." if was else "Monitoring was not on.")
     elif cmd == "status":
         send(describe(state, now))
+    elif cmd == "pin":
+        (pin or send_and_pin)(GUIDE)
     else:
         send(HELP)
 
 
-def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bool:
+def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=None) -> bool:
     """Read new Telegram messages and return True if a chart check is due."""
     now = now or now_sgt()
     owner = owner if owner is not None else os.environ["TELEGRAM_CHAT_ID"]
@@ -212,7 +251,7 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bo
                 continue  # ignore everyone except the owner
             parsed = parse_command(msg["text"])
             if parsed:
-                handle_command(state, now, *parsed, send=send, at=msg.get("date"))
+                handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin)
             else:
                 send(HELP)
 
@@ -223,7 +262,7 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bo
             state.clear()
             state["active"] = False
             send(f"Monitoring ended ({until_label(until, now)} reached). "
-                 "Send /monitor <direction> <minutes> <duration> to start again.")
+                 "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.")
         else:
             due = True
     state["offset"] = new_offset
@@ -236,7 +275,7 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bo
 def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     if not state.get("active"):
         return "ignored"
-    label = DIRECTIONS[state["direction"]]
+    label = label_of(state)
 
     if not report.get("ok"):
         if not state.get("readWarned"):
@@ -262,7 +301,7 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     state["below"] = below
     if should_alert:
         v = "100+" if minutes >= 100 else minutes
-        send(f"GO: Woodlands {label} is about {v} min (chart time ~{clock(hours)}), "
+        send(f"GO: {label} is about {v} min (chart time ~{clock(hours)}), "
              f"at or below your {state['threshold']} min.")
         return "alerted"
     return "still below" if below else "above"
@@ -280,7 +319,7 @@ def report(shot: str, now: dict | None = None, send=send, read=None) -> str:
             if read is None:
                 import chart_reader
                 read = chart_reader.read_chart
-            minutes, hours = read(shot, state["direction"])
+            minutes, hours = read(shot, state.get("checkpoint", "woodlands"), state["direction"])
             rep = {"ok": True, "minutes": minutes, "chart_hours": hours}
         except (ValueError, OSError) as e:
             rep = {"ok": False, "error": str(e)[:200]}

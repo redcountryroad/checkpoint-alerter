@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Read the latest Woodlands SG->JB and JB->SG values from a chart image.
+"""Read the latest Woodlands and Tuas values, both directions, from a chart image.
 
 It only reads an image file you give it. It never contacts any website.
 
-  python3 scripts/chart_reader.py chart/2026-12-27/2026-12-27_1205.png [sgjb|jbsg]
+  python3 scripts/chart_reader.py chart/2026-12-27/2026-12-27_1205.png [woodlands/sgjb tuas/jbsg ...]
 """
 import sys
 from pathlib import Path
@@ -66,12 +66,19 @@ def find_panels(px, w, h):
     return sorted(panels, key=lambda p: p["top"])
 
 
-# The chart has two graphs: SG to JB on top, JB to SG below.
+# The chart has two graphs: SG to JB on top, JB to SG below. Each has a red
+# Woodlands line and a black Tuas line.
 DIRECTIONS = {"sgjb": ("SG to JB", 0), "jbsg": ("JB to SG", 1)}
+CHECKPOINTS = {"woodlands": "Woodlands", "tuas": "Tuas"}
 
 
-def read_panel(px, w, h, p):
-    """Read the last point of the solid red Woodlands line in one graph."""
+def is_black(c):
+    # the dotted "1 week ago" Tuas line is grey, so it fails this test
+    return max(c) < 80
+
+
+def read_panel(px, w, h, p, checkpoint="woodlands"):
+    """Read the last point of one checkpoint's solid line in one graph."""
     s = p["scale"]
     right = min(w, int(p["x0"] + 24.2 * p["hour_px"]))
     ys = range(max(0, int(p["top"] - 4 * s)), min(h, int(p["base"] + 4 * s)))
@@ -80,11 +87,34 @@ def read_panel(px, w, h, p):
         col = [y for y in ys if is_solid_red(px[x, y])]
         if col:
             red[x] = col
-    if not red:
-        raise ValueError("No solid red line found.")
-    last = max(red)
-    cx = min(red, key=lambda x: abs(x - (last - 3 * s)))  # centre of the end dot
-    cy = (min(red[cx]) + max(red[cx])) / 2
+    if checkpoint == "woodlands":
+        if not red:
+            raise ValueError("No solid red line found.")
+        last = max(red)
+        cx = min(red, key=lambda x: abs(x - (last - 3 * s)))  # centre of the end dot
+        cy = (min(red[cx]) + max(red[cx])) / 2
+    else:
+        # Both lines end at the same time, so find the end from the red line, then
+        # read the black line in that column. The black axis sits at the bottom,
+        # so ignore it: a line on the axis means 20 minutes (the chart floor).
+        if not red:
+            raise ValueError("No solid red line found, so the chart end could not be located.")
+        last = max(red)
+        cx = last - 3 * s
+        axis = p["base"] - round(5 * s)
+        top = max(0, int(p["top"] - 4 * s))
+
+        def black_in(x):
+            return [y for y in range(top, int(axis)) if is_black(px[x, y])]
+
+        near = [x for x in range(int(cx - 8 * s), min(w, int(cx + 8 * s)))
+                if x > p["x0"] + 2 and black_in(x)]
+        if near:
+            cx = max(near) - 3 * s  # centre of the end dot, as for the red line
+            col = black_in(int(round(cx)))
+            cy = (min(col) + max(col)) / 2 if col else p["base"]
+        else:
+            cy = p["base"]
     minutes = 20 + (p["base"] - cy) / (p["base"] - p["top"]) * 80
     hours = (cx - p["x0"]) / p["hour_px"]
     return round(minutes), hours
@@ -99,21 +129,22 @@ def load_panels(source):
     return px, w, h, panels
 
 
-def read_chart(source, direction="sgjb"):
-    """Return (minutes, chart_hours) for "sgjb" or "jbsg"."""
+def read_chart(source, checkpoint="woodlands", direction="sgjb"):
+    """Return (minutes, chart_hours) for one checkpoint and direction."""
     px, w, h, panels = load_panels(source)
-    return read_panel(px, w, h, panels[DIRECTIONS[direction][1]])
+    return read_panel(px, w, h, panels[DIRECTIONS[direction][1]], checkpoint)
 
 
 def read_all(source):
-    """Read both directions. Returns (readings, errors), each keyed by direction."""
+    """Read every checkpoint and direction. Returns (readings, errors), keyed "checkpoint/direction"."""
     px, w, h, panels = load_panels(source)
     readings, errors = {}, {}
-    for key, (_, index) in DIRECTIONS.items():
-        try:
-            readings[key] = read_panel(px, w, h, panels[index])
-        except ValueError as e:
-            errors[key] = str(e)
+    for cp in CHECKPOINTS:
+        for key, (_, index) in DIRECTIONS.items():
+            try:
+                readings[f"{cp}/{key}"] = read_panel(px, w, h, panels[index], cp)
+            except ValueError as e:
+                errors[f"{cp}/{key}"] = str(e)
     return readings, errors
 
 
@@ -123,22 +154,25 @@ def clock(hours):
 
 
 def main():
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in DIRECTIONS):
+    wanted = sys.argv[2:]
+    if len(sys.argv) < 2 or any(
+        k.split("/")[0] not in CHECKPOINTS or k.split("/")[-1] not in DIRECTIONS for k in wanted
+    ):
         sys.exit(__doc__)
     path = Path(sys.argv[1])
-    wanted = [sys.argv[2]] if len(sys.argv) == 3 else list(DIRECTIONS)
     try:
         readings, errors = read_all(path)
     except (ValueError, OSError) as e:
         sys.exit(f"Could not read {path.name}: {e}")
-    for key in wanted:
-        label = DIRECTIONS[key][0]
+    for key in wanted or list(readings) + list(errors):
+        cp, d = key.split("/")
+        label = f"{CHECKPOINTS[cp]} {DIRECTIONS[d][0]}"
         if key not in readings:
-            print(f"Woodlands {label}: could not read ({errors[key]})")
+            print(f"{label}: could not read ({errors[key]})")
             continue
         minutes, hours = readings[key]
         value = "100+" if minutes >= 100 else str(minutes)
-        print(f"Woodlands {label}: about {value} min (chart time ~{clock(hours)})")
+        print(f"{label}: about {value} min (chart time ~{clock(hours)})")
 
 
 if __name__ == "__main__":

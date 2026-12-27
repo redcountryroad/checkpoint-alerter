@@ -1,29 +1,34 @@
 # Checkpoint alerter
 
-Tell a Telegram bot which direction to watch, the travel time you want, and how long to watch. It messages you when the Woodlands time for that direction drops to your number.
+Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you when that time drops to your number.
 
 ```
-/monitor sgjb 60 2h     SG to JB: alert me at 60 min or less, watch for 2 hours
-/monitor jbsg 45 90m    JB to SG: alert me at 45 min or less, watch for 90 minutes
-/status                 show the setting and the latest reading
-/stop                   stop watching
+/monitor woodlands sgjb 60 2h   Woodlands, SG to JB: alert me at 60 min or less, watch 2 hours
+/monitor tuas jbsg 45 90m       Tuas, JB to SG: alert me at 45 min or less, watch 90 minutes
+/status                         show the setting and the latest reading
+/stop                           stop watching
+/help                           show the guide
+/pin                            send the guide again and pin it in the chat
 ```
 
-Format: `/monitor <direction> <minutes> <duration>`. All three are required.
+Format: `/monitor <checkpoint> <direction> <minutes> <duration>`. All four are required, in this order.
 
 | Part | Allowed |
 |---|---|
+| Checkpoint | `woodlands` (red line on the chart) or `tuas` (black line) |
 | Direction | `sgjb` (SG to JB) or `jbsg` (JB to SG). `sg-jb` and `jb-sg` also work |
 | Minutes | 20 to 100, the range the chart shows |
 | Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
+
+**Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
 Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page at most once every 15 minutes, and only while someone is monitoring.
 
 ## How it works
 
-1. You send `/monitor sgjb 60 2h` to your Telegram bot.
+1. You send `/monitor woodlands sgjb 60 2h` to your Telegram bot.
 2. Every 15 minutes, around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
-3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid red Woodlands line from the graph you chose (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below.
+3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid line for the checkpoint you chose: red for Woodlands, black for Tuas (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below. The dotted lines are last week and are ignored.
 4. You get a Telegram message when the time drops to your threshold.
 
 Rules, the same in both modes below:
@@ -95,7 +100,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 3. Use **Test run**. HTTP **204** means success, and a run appears in the repo's **Actions** tab.
 
 ### A4. Use it
-Send `/monitor sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply. When monitoring is off, each run takes a few seconds and does not install or open a browser.
+Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply. When monitoring is off, each run takes a few seconds and does not install or open a browser.
 
 The first run after setup ignores any messages already waiting for the bot (to avoid obeying old commands), so send your first `/monitor` after that run. The duration counts from when you sent the message, not from when the workflow reads it.
 
@@ -142,7 +147,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 Do **not** add `TELEGRAM_BOT_TOKEN` to GitHub in this mode: the Worker sends all messages.
 
 ### B4. Test
-Send `/monitor sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Try `/monitor jbsg 100 15m` too.
+Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Try `/monitor tuas jbsg 100 15m` too, and `/pin`.
 
 ## Files
 
@@ -150,12 +155,12 @@ Send `/monitor sgjb 100 15m`. You should get "Monitoring started", then within a
 |---|---|
 | `.github/workflows/capture-checkpoint.yml` | The workflow. Started from outside, no schedule inside |
 | `scripts/capture_traffic.py` | Playwright capture of today's panel |
-| `scripts/chart_reader.py` | Reads minutes and chart time for both directions from the image |
+| `scripts/chart_reader.py` | Reads minutes and chart time for both checkpoints and both directions from the image |
 | `scripts/standalone.py` | Mode A: Telegram commands, state and alert rules |
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
-| `state/monitor.json` | Mode A only: on/off, direction, threshold, end time, last reading |
+| `state/monitor.json` | Mode A only: on/off, checkpoint, direction, threshold, end time, last reading |
 | `chart/` | Archived captures |
 
 ## Security notes
@@ -172,7 +177,7 @@ Send `/monitor sgjb 100 15m`. You should get "Monitoring started", then within a
 - **cron-job.org shows 401 or 403:** the GitHub token is wrong, expired, or lacks **Actions: Read and write** on this repository.
 - **cron-job.org shows 404:** check `<owner>/<repo>` in the URL and that the workflow file is `capture-checkpoint.yml` on the `main` branch.
 - **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
-- **The bot says "Please send a direction, a time and a duration".** All three parts are needed, in that order, and the duration needs a unit: `/monitor sgjb 60 2h`. A bare `2` is not accepted.
+- **The bot says "Please send a checkpoint, a direction, a time and a duration".** All four parts are needed, in that order, and the duration needs a unit: `/monitor woodlands sgjb 60 2h`. A bare `2` is not accepted.
 - **My first `/monitor` was ignored (mode A):** the first run skips messages sent before it. Send the command again after that run finishes.
 - **No alerts:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
 - **If a token is ever exposed** (pasted in a chat, issue or commit): revoke it straight away, with `/revoke` in @BotFather for the bot token or in GitHub settings for the GitHub token, then update the secret where it is stored.
