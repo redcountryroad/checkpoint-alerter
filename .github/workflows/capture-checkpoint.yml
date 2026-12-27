@@ -22,6 +22,8 @@ jobs:
     env:
       # Set WORKER_URL (a secret) only if you use the Cloudflare Worker.
       WORKER_URL: ${{ secrets.WORKER_URL }}
+      # Set ARCHIVE_REPO (a secret, owner/name) to store captures in a private repo.
+      ARCHIVE_REPO: ${{ secrets.ARCHIVE_REPO }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -71,13 +73,28 @@ jobs:
             python scripts/standalone.py report "$SHOT"
           fi
 
+      # Optional: keep the captures in a separate private repo instead of this one.
+      # Set the secrets ARCHIVE_TOKEN and ARCHIVE_REPO to turn it on. See README.md.
+      - name: Archive the capture to the private repo
+        if: always() && steps.capture.outputs.shot != '' && env.ARCHIVE_REPO != ''
+        continue-on-error: true
+        env:
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+          SHOT: ${{ steps.capture.outputs.shot }}
+        run: python scripts/archive.py "$SHOT"
+
       - name: Commit captures and state
         if: always()
         run: |
           mkdir -p chart state
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add chart state
+          # With an archive repo the captures are not committed here; only the state is.
+          if [ -n "$ARCHIVE_REPO" ]; then
+            git add state
+          else
+            git add chart state
+          fi
           if git diff --cached --quiet; then
             echo "Nothing to commit."
             exit 0

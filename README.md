@@ -43,7 +43,7 @@ Rules, the same in both modes below:
 - **One alert per drop.** You are told when the time first falls to your threshold or below, and again only if it rises above and falls back.
 - **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
-- **Every capture is archived** under `chart/`.
+- **Every capture is archived** under `chart/<date>/`, either in this repo or, if you set it up, in a separate private repo (see "Keep captures private").
 - Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Late at night the chart can be nearly empty, so you may get a "could not read" or "out of date" message then.
 
 ## Choose a mode
@@ -77,7 +77,7 @@ These are the choices the project was built around.
 | Check rate | One chart check per 15-minute slot, around the clock while monitoring. The chart changes every 15 minutes |
 | Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every 15 minutes or every minute. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |
 | Runner | `ubuntu-24.04`, pinned. `ubuntu-latest` moved to 26.04, which this Playwright version does not support |
-| Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived in `chart/<date>/` |
+| Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived as `chart/<date>/<date>_<time>.png`. In the reference setup they go to a separate private repo, so the public repo shows no capture times or charts |
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
 | Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check |
 | Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
@@ -85,6 +85,21 @@ These are the choices the project was built around.
 | Holidays | Not used. Monitoring runs when you ask for it, on any day |
 
 **Accuracy.** Readings come from the chart image, so they are approximate, usually within a few minutes. For **Woodlands SG to JB**, the black Tuas dot can sit on top of the red end point, which can make that one read a few minutes high. This is noticeable only if your threshold is close to the current time.
+
+## Keep captures private (optional)
+
+By default captures are committed to this repo. If this repo is public, that publishes the charts and the times you monitored. To keep them elsewhere, use a separate **private** repo as the archive. The workflow stays here, so its minutes stay free, and each capture is uploaded to the archive through GitHub's file API. The archive repo is never cloned, so it can be large.
+
+1. Create a private repo for the archive (or use an existing one). It needs at least one commit on its default branch.
+2. Create a fine-grained token (Settings → Developer settings → Fine-grained tokens): **Repository access:** only the archive repo. **Permissions → Contents:** Read and write. Nothing else.
+3. Add two secrets to **this** repo (Settings → Secrets and variables → Actions):
+   - `ARCHIVE_TOKEN`: the token from step 2
+   - `ARCHIVE_REPO`: the archive repo as `owner/name`
+4. Done. Captures now go to `chart/<date>/` in the archive repo, and only `state/monitor.json` is committed here. With the secrets unset, the workflow commits captures here as before.
+
+If an upload fails, the run logs a warning, the alert still goes out, and that one image is not saved anywhere.
+
+Already-committed captures stay in this repo's history. To remove them, copy them to the archive and then rewrite the history (for example with `git filter-branch --index-filter 'git rm -r --cached --ignore-unmatch -q chart' -- --all`, then `git push --force`). Commit URLs may still work for a while after that. If that matters, ask GitHub Support to purge the cached views, or recreate the repo.
 
 ## Common steps (both modes)
 
@@ -192,17 +207,18 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 | `scripts/chart_reader.py` | Reads minutes and chart time for both checkpoints and both directions from the image |
 | `scripts/standalone.py` | Mode A: Telegram commands, state and alert rules |
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
+| `scripts/archive.py` | Optional: uploads a capture to a separate private repo |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
 | `state/monitor.json` | Mode A only: on/off, checkpoint, direction, threshold, end time, last reading |
-| `chart/` | Archived captures |
+| `chart/` | Archived captures (here, or in the private archive repo if configured) |
 
 ## Security notes
-- **Secrets** live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
+- **Secrets** (including the optional `ARCHIVE_TOKEN` and `ARCHIVE_REPO`) live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
 - Only messages from **your chat ID** are obeyed. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.
 - The workflow has no pull-request trigger, so forks cannot run it or read its secrets.
-- **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the archived charts, the Actions logs and (mode A) `state/monitor.json`. The capture times and `state/monitor.json` show when you monitored and which checkpoint, direction and threshold you chose. They hold no names, tokens or chat IDs.
+- **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the Actions logs and (mode A) `state/monitor.json`, and the archived charts too unless you use a private archive repo. The capture times (when archived here) and `state/monitor.json` show when you monitored and which checkpoint, direction and threshold you chose. They hold no names, tokens or chat IDs.
 - Do not commit your Worker URL, chat ID or tokens anywhere in the repo. Every value in this README in angle brackets, such as `<TOKEN>` or `<owner>`, is a placeholder.
 - **Keep your identity out of commits:** in GitHub **Settings → Emails**, turn on **Keep my email addresses private** and **Block command line pushes that expose my email**. Commit with your `…@users.noreply.github.com` address.
 - Before publishing a fork, search it for leftovers, for example `git grep -nEi "token|secret|@gmail|chat_id"`, and check `git log --format='%ae' | sort -u`.
