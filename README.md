@@ -22,14 +22,21 @@ Format: `/monitor <checkpoint> <direction> <minutes> <duration> [every]`. The fi
 | Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
 | Every (optional) | How often to check and message you: `5m` to `60m` (also `1h`), for example `30m`. Without it, every 15 minutes. It cannot be longer than the duration. The word `every` is optional |
 
-**Buttons instead of typing.** Send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. What the keyboard does depends on the mode:
+**Buttons instead of typing.** Send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. The first button, **Build a watch**, opens a small form inside Telegram (a Telegram mini app):
 
-- **Mode B (Cloudflare Worker): a full button menu.** Tap `/monitor` on its own and the bot asks, one message that updates in place: checkpoint (Woodlands or Tuas), direction (SG to JB or JB to SG), minutes (30 to 100), duration (30m to 12h) and how often to update (5m to 1h). The last tap starts watching. Every step has Back and Cancel. It answers instantly, so it feels like an app.
-- **Mode A (cron-job.org): four one-tap presets.** Each button starts a 2-hour watch at 60 minutes or less for one checkpoint and direction, plus `/status`, `/stop` and `/help`. They use the default 15-minute interval. A step-by-step menu is not offered here, because every tap would wait up to 15 minutes for the next workflow run.
+1. Pick the checkpoint (Woodlands or Tuas) and the direction (SG to JB or JB to SG).
+2. Pick the minutes (30 to 100, or type your own from 20 to 100), how long to watch (30m to 12h, or type your own such as `5h` or `1h30m`) and how often to update (5m to 1h, or type your own).
+3. The form shows the finished command as you go and checks the limits. Press **Start watching**.
 
-In both modes you can still type a full command, and in the guide a tap on a sample command copies it.
+It sends the command to the bot as one message, so there is only one wait for the bot to answer (about a minute in mode A, instant in mode B). It works in both modes, because the bot treats what the form sends exactly like a typed command. Nothing is stored or sent anywhere else, and the form is a static page in `docs/`.
 
-**The keyboard follows your watch.** Once a watch starts, the buttons switch to `/status` and `/stop` (plus `/help`, and `/monitor` in mode B). After `/stop`, or when the time is up, they switch back to the start buttons.
+- **Setup:** turn on GitHub Pages once: repo **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `docs`**. The page is then at `https://<owner>.github.io/<repo>/`, which is where the bot's button points by default. Set `WEBAPP_URL` (a repository variable or environment value) to host it elsewhere.
+- **Private chat only.** Telegram allows this kind of button only in a one-to-one chat with the bot, not in a group or channel. There the bot leaves the button out.
+- **Typing still works,** and in the guide a tap on a sample command copies it.
+- **Mode B also has a tap-by-tap menu.** Tap `/monitor` on its own and the bot asks checkpoint, direction, minutes, duration and update interval, in one message that updates in place. It answers instantly. Mode A does not offer this, because every tap would wait for the next workflow run.
+- **Presets.** The keyboard also has four ready-made buttons (a 2-hour watch at 60 minutes or less, every 15 minutes) plus `/status`, `/stop` and `/help`.
+
+**The keyboard follows your watch.** Once a watch starts, the buttons switch to `/status` and `/stop` (plus `/help`), and **Build a watch** stays so you can start another. After `/stop`, or when the time is up, they switch back to the start buttons.
 
 **Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
@@ -88,6 +95,7 @@ These are the choices the project was built around.
 | Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check. While the chart cannot be read there is no estimate to send |
 | Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
 | Guide | `/start`, `/help` and `/pin` send the guide with a button keyboard. `/pin` pins it in the chat |
+| Constructor | A Telegram mini app ("Build a watch", `docs/index.html` on GitHub Pages) builds the command from taps and typed values, and sends it as one message. Works in both modes. Private chats only |
 | Holidays | Not used. Monitoring runs when you ask for it, on any day |
 
 **Accuracy.** Readings come from the chart image, so they are approximate, usually within a few minutes. For **Woodlands SG to JB**, the black Tuas dot can sit on top of the red end point, which can make that one read a few minutes high. This is noticeable only if your threshold is close to the current time.
@@ -214,12 +222,14 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 | `scripts/standalone.py` | Mode A: Telegram commands, state and alert rules |
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
 | `scripts/archive.py` | Optional: uploads a capture to a separate private repo |
+| `docs/index.html` | The "Build a watch" mini app, served by GitHub Pages |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
 | `state/monitor.json` | Mode A only: on/off, checkpoint, direction, threshold, end time, last reading |
 | `chart/` | Archived captures (here, or in the private archive repo if configured) |
 
 ## Security notes
+- **The mini app page is public** (GitHub Pages) but holds no secrets, makes no network calls of its own, and only builds a command that you then send to your own bot.
 - **Secrets** (including the optional `ARCHIVE_TOKEN` and `ARCHIVE_REPO`) live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
 - Only messages from **your chat ID** are obeyed. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.

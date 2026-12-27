@@ -70,26 +70,53 @@ GUIDE = (
 )
 HELP = GUIDE
 
-# One-tap buttons under the message box. Before a watch starts: ready-made commands.
-KEYBOARD_IDLE = {
-    "keyboard": [
-        ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
-        ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
-        ["/status", "/stop", "/help"],
-    ],
-    "resize_keyboard": True,
-    "is_persistent": True,
-}
-# While a watch is running: the commands that matter then.
-KEYBOARD_ACTIVE = {
-    "keyboard": [["/status", "/stop"], ["/help"]],
-    "resize_keyboard": True,
-    "is_persistent": True,
-}
+def webapp_url():
+    """The address of the "Build a watch" mini app (docs/index.html on GitHub Pages).
+
+    Set WEBAPP_URL to override, otherwise it is built from the repository name. Telegram only
+    allows these buttons in a private chat, so there is none for a group or channel.
+    """
+    url = os.environ.get("WEBAPP_URL", "").strip()
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not url and "/" in repo:
+        owner, name = repo.split("/", 1)
+        url = f"https://{owner.lower()}.github.io/{name}/"
+    try:
+        private = int(os.environ.get("TELEGRAM_CHAT_ID", "0")) > 0
+    except ValueError:
+        private = False
+    return url if url.startswith("https://") and private else None
+
+
+def build_button() -> list:
+    url = webapp_url()
+    return [[{"text": "Build a watch", "web_app": {"url": url}}]] if url else []
+
+
+def idle_keyboard() -> dict:
+    """Before a watch starts: the mini app, then ready-made commands."""
+    return {
+        "keyboard": build_button() + [
+            ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
+            ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
+            ["/status", "/stop", "/help"],
+        ],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
+
+
+def active_keyboard() -> dict:
+    """While a watch is running: the commands that matter then, and the mini app for a new one."""
+    return {
+        "keyboard": [["/status", "/stop"]] + build_button() + [["/help"]],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
 
 
 def keyboard_for(state: dict) -> dict:
-    return KEYBOARD_ACTIVE if state.get("active") else KEYBOARD_IDLE
+    return active_keyboard() if state.get("active") else idle_keyboard()
 
 
 # ---------- helpers ----------
@@ -223,7 +250,7 @@ def send_guide(text: str = None, keyboard: dict = None) -> "int | None":
     """Send the guide with the button keyboard. Returns the message id."""
     try:
         r = telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text or GUIDE,
-                                     "parse_mode": "HTML", "reply_markup": keyboard or KEYBOARD_IDLE})
+                                     "parse_mode": "HTML", "reply_markup": keyboard or idle_keyboard()})
         return r.get("message_id")
     except RuntimeError as e:
         print(e, file=sys.stderr)
@@ -285,12 +312,12 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
                       "until": until, "every": every, "below": None})
         send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every {every} min until "
              f"{until_label(until, now)} SGT, starting now, I will send a GO whenever it is at or below "
-             f"{threshold} min, and a quiet estimate when it is above.", keyboard=KEYBOARD_ACTIVE)
+             f"{threshold} min, and a quiet estimate when it is above.", keyboard=active_keyboard())
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
         state["active"] = False
-        send("Monitoring stopped." if was else "Monitoring was not on.", keyboard=KEYBOARD_IDLE)
+        send("Monitoring stopped." if was else "Monitoring was not on.", keyboard=idle_keyboard())
     elif cmd == "status":
         send(describe(state, now))
     elif cmd == "pin":
@@ -325,9 +352,20 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
         for u in updates:
             new_offset = u["update_id"] + 1
             msg = u.get("message") or {}
-            if str(msg.get("chat", {}).get("id")) != str(owner) or not msg.get("text"):
+            if str(msg.get("chat", {}).get("id")) != str(owner):
                 continue  # ignore everyone except the owner
-            parsed = parse_command(msg["text"])
+            text = msg.get("text")
+            if "web_app_data" in msg:
+                # Sent by the "Build a watch" mini app. Only a /monitor command is accepted from it,
+                # and it goes through the same checks as a typed one.
+                data = str((msg["web_app_data"] or {}).get("data", ""))[:200]
+                parsed_app = parse_command(data)
+                if not parsed_app or parsed_app[0] != "monitor":
+                    continue
+                text = data
+            if not text:
+                continue
+            parsed = parse_command(text)
             if parsed:
                 handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin, guide=guide)
             else:
@@ -341,7 +379,7 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
             state["active"] = False
             send(f"Monitoring ended ({until_label(until, now)} reached). "
                  "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.",
-                 keyboard=KEYBOARD_IDLE)
+                 keyboard=idle_keyboard())
         else:
             # Check once per interval even if this runs more often (for example every minute).
             # A new /monitor checks at once. Intervals line up with the clock: :00, :15, :30, :45 for 15.

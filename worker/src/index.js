@@ -150,19 +150,34 @@ const GUIDE = [
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
 
+// The "Build a watch" mini app (docs/index.html on GitHub Pages). Set WEBAPP_URL to override;
+// otherwise it is built from GITHUB_REPO ("owner/name"). Telegram only allows these buttons in a private chat.
+export function webappUrl(env) {
+  let url = String(env.WEBAPP_URL || "").trim();
+  if (!url && String(env.GITHUB_REPO || "").includes("/")) {
+    const [owner, name] = env.GITHUB_REPO.split("/");
+    url = `https://${owner.toLowerCase()}.github.io/${name}/`;
+  }
+  return url.startsWith("https://") && Number(env.TELEGRAM_CHAT_ID) > 0 ? url : null;
+}
+const buildButton = (env) => {
+  const url = webappUrl(env);
+  return url ? [[{ text: "Build a watch", web_app: { url } }]] : [];
+};
+
 // Buttons under the message box. /monitor on its own opens the pick-from-buttons menu.
-const KEYBOARD_IDLE = {
-  keyboard: [["/monitor"], ["/status", "/stop", "/help"]],
+const idleKeyboard = (env) => ({
+  keyboard: [...buildButton(env), ["/monitor"], ["/status", "/stop", "/help"]],
   resize_keyboard: true,
   is_persistent: true,
-};
-// While a watch is running: the commands that matter then.
-const KEYBOARD_ACTIVE = {
-  keyboard: [["/status", "/stop"], ["/monitor", "/help"]],
+});
+// While a watch is running: the commands that matter then, and the mini app for a new one.
+const activeKeyboard = (env) => ({
+  keyboard: [["/status", "/stop"], ...buildButton(env), ["/monitor", "/help"]],
   resize_keyboard: true,
   is_persistent: true,
-};
-const keyboardFor = (state) => (state.active ? KEYBOARD_ACTIVE : KEYBOARD_IDLE);
+});
+const keyboardFor = (env, state) => (state.active ? activeKeyboard(env) : idleKeyboard(env));
 
 async function loadState(env) {
   const raw = await env.STATE.get(STATE_KEY);
@@ -204,7 +219,7 @@ async function send(env, text, silent = false, keyboard = null) {
 
 // The guide, as HTML with the button keyboard. Returns the message id.
 async function sendGuide(env, state = { active: false }) {
-  return telegram(env, "sendMessage", { text: GUIDE, parse_mode: "HTML", reply_markup: keyboardFor(state) });
+  return telegram(env, "sendMessage", { text: GUIDE, parse_mode: "HTML", reply_markup: keyboardFor(env, state) });
 }
 
 // Send the guide and pin it. In a group or channel the bot needs permission to pin.
@@ -343,7 +358,7 @@ async function handleCallback(env, ctx, cq) {
   });
   await edit(text);
   // The inline menu cannot change the button keyboard, so send a short quiet message that does.
-  return send(env, "Use /status or /stop any time.", true, KEYBOARD_ACTIVE);
+  return send(env, "Use /status or /stop any time.", true, activeKeyboard(env));
 }
 
 // ---------- Telegram commands ----------
@@ -375,11 +390,11 @@ async function handleCommand(env, ctx, cmd, arg, sentAt) {
     if (parsed.every > parsed.duration) {
       return send(env, `The update interval (${parsed.every}m) cannot be longer than the time you are watching (${parsed.duration}m).`);
     }
-    return send(env, await startMonitor(env, ctx, parsed, sentAt), false, KEYBOARD_ACTIVE);
+    return send(env, await startMonitor(env, ctx, parsed, sentAt), false, activeKeyboard(env));
   }
   if (cmd === "stop") {
     await saveState(env, { active: false });
-    return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.", false, KEYBOARD_IDLE);
+    return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.", false, idleKeyboard(env));
   }
   if (cmd === "status") return send(env, describeState(state, now));
   if (cmd === "pin") return sendAndPin(env, state);
@@ -404,10 +419,19 @@ async function handleTelegram(request, env, ctx) {
   }
   const msg = update.message;
   // Ignore everyone except the owner's chat, silently.
-  if (!msg || !msg.text || String(msg.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) {
+  if (!msg || String(msg.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) {
     return new Response("ok");
   }
-  const parsed = parseCommand(msg.text);
+  let text = msg.text;
+  if (msg.web_app_data) {
+    // Sent by the "Build a watch" mini app. Only a /monitor command is accepted from it,
+    // and it goes through the same checks as a typed one.
+    const data = String(msg.web_app_data.data ?? "").slice(0, 200);
+    if (parseCommand(data)?.cmd !== "monitor") return new Response("ok");
+    text = data;
+  }
+  if (!text) return new Response("ok");
+  const parsed = parseCommand(text);
   if (parsed) await handleCommand(env, ctx, parsed.cmd, parsed.arg, msg.date);
   else await sendGuide(env, await loadState(env));
   return new Response("ok");
@@ -496,7 +520,7 @@ export async function scheduled(env) {
 
   if (now.epoch >= state.until) {
     await saveState(env, { active: false });
-    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.`, false, KEYBOARD_IDLE);
+    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.`, false, idleKeyboard(env));
     return;
   }
   // Check once per interval, lined up with the clock (:00, :15, :30, :45 for 15 minutes),

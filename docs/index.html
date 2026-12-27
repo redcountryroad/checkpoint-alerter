@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Checkpoint Alerter</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  /* One screen: pick each part, see the command form as you go, press Start once. */
+  :root {
+    --bg: var(--tg-theme-bg-color, #f4f6f5);
+    --fg: var(--tg-theme-text-color, #16231c);
+    --muted: var(--tg-theme-hint-color, #5d6b63);
+    --card: var(--tg-theme-secondary-bg-color, #ffffff);
+    --accent: var(--tg-theme-button-color, #0b6b45);
+    --accent-fg: var(--tg-theme-button-text-color, #ffffff);
+    --line: color-mix(in srgb, var(--muted) 30%, transparent);
+    --err: #c0392b;
+    --woodlands: #e0201b;
+    --tuas: #111111;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-tg]) {
+      --bg: #0f1713; --fg: #e6efe9; --muted: #9db0a5; --card: #17211b; --accent: #4cc38a; --accent-fg: #07150d;
+      --err: #ff7b6b; --tuas: #e6efe9;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+  main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  .sub { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
+  fieldset { border: 0; margin: 0; padding: 14px; background: var(--card); border-radius: 12px; min-width: 0; }
+  legend { float: left; width: 100%; padding: 0; margin: 0 0 10px; font-weight: 700; font-size: .95rem; }
+  legend span { color: var(--muted); font-weight: 400; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; clear: both; }
+  .row.two > label { flex: 1 1 0; }
+  input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
+  .chip { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 14px;
+          border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; font-weight: 600; text-align: center; user-select: none; }
+  input[type=radio]:checked + .chip { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  input[type=radio]:focus-visible + .chip { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .swatch { width: 22px; height: 4px; border-radius: 2px; }
+  .custom { display: flex; align-items: center; gap: 8px; margin-top: 10px; clear: both; }
+  .custom label { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  input[type=text], input[type=number] { flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; font: inherit; color: var(--fg);
+          background: transparent; border: 1.5px solid var(--line); border-radius: 10px; }
+  input[type=text]:focus, input[type=number]:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .preview { background: var(--card); border-radius: 12px; padding: 14px; }
+  .preview .tag { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  code { display: block; margin-top: 6px; font: 600 .95rem/1.4 ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
+  .says { margin: 8px 0 0; color: var(--muted); font-size: .9rem; }
+  .err { margin: 8px 0 0; color: var(--err); font-size: .9rem; }
+  .actions { display: flex; flex-direction: column; gap: 8px; }
+  button { font: inherit; font-weight: 700; min-height: 48px; border-radius: 12px; cursor: pointer; border: 1.5px solid var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-fg); }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .note { color: var(--muted); font-size: .8rem; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Start a watch</h1>
+    <p class="sub">Pick each part. The bot then sends you the travel time on a schedule, and a GO when it is low enough.</p>
+  </header>
+
+  <fieldset>
+    <legend>1. Checkpoint</legend>
+    <div class="row two">
+      <label><input type="radio" name="cp" value="woodlands" checked><span class="chip"><i class="swatch" style="background:var(--woodlands)"></i>Woodlands</span></label>
+      <label><input type="radio" name="cp" value="tuas"><span class="chip"><i class="swatch" style="background:var(--tuas)"></i>Tuas</span></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>2. Direction</legend>
+    <div class="row two">
+      <label><input type="radio" name="dir" value="sgjb" checked><span class="chip">SG to JB</span></label>
+      <label><input type="radio" name="dir" value="jbsg"><span class="chip">JB to SG</span></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>3. Alert me at or below <span>(minutes, 20 to 100)</span></legend>
+    <div class="row" id="th-chips"></div>
+    <div class="custom"><label for="th-custom">Other</label><input id="th-custom" type="number" inputmode="numeric" min="20" max="100" placeholder="e.g. 65"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>4. Watch for <span>(15 minutes to 24 hours)</span></legend>
+    <div class="row" id="dur-chips"></div>
+    <div class="custom"><label for="dur-custom">Other</label><input id="dur-custom" type="text" autocapitalize="off" autocomplete="off" placeholder="e.g. 5h or 1h30m"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>5. Update me every <span>(5 to 60 minutes)</span></legend>
+    <div class="row" id="every-chips"></div>
+    <div class="custom"><label for="every-custom">Other</label><input id="every-custom" type="text" autocapitalize="off" autocomplete="off" placeholder="e.g. 20m"></div>
+  </fieldset>
+
+  <section class="preview" aria-live="polite">
+    <span class="tag">Your command</span>
+    <code id="cmd"></code>
+    <p class="says" id="says"></p>
+    <p class="err" id="err" hidden></p>
+  </section>
+
+  <div class="actions">
+    <button class="primary" id="start" type="button">Start watching</button>
+    <button class="ghost" id="copy" type="button">Copy command</button>
+    <p class="note" id="note"></p>
+  </div>
+</main>
+
+<script>
+// ---- rules: the same limits the bot enforces ----
+var RULES = { thMin: 20, thMax: 100, durMin: 15, durMax: 1440, everyMin: 5, everyMax: 60 };
+var TH_CHOICES = [30, 40, 50, 60, 70, 80, 90, 100];
+var DUR_CHOICES = ["30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"];
+var EVERY_CHOICES = ["5m", "10m", "15m", "30m", "1h"];
+
+// "90m", "2h", "1h30m" -> minutes, or null
+function spanMinutes(text) {
+  var m = /^(?:(\d{1,2})h)?(?:(\d{1,4})m)?$/.exec(String(text).trim().toLowerCase());
+  if (!m || (!m[1] && !m[2])) return null;
+  return Number(m[1] || 0) * 60 + Number(m[2] || 0);
+}
+
+// state = { cp, dir, th, dur, every } (strings) -> { ok, command, errors[], says }
+function build(state) {
+  var errors = [];
+  var th = /^\d{1,3}$/.test(String(state.th)) ? Number(state.th) : null;
+  if (th === null || th < RULES.thMin || th > RULES.thMax) errors.push("Minutes must be a number from 20 to 100.");
+  var dur = spanMinutes(state.dur);
+  if (dur === null || dur < RULES.durMin || dur > RULES.durMax) errors.push("Watch time must be 15 minutes to 24 hours, like 90m, 2h or 1h30m.");
+  var every = spanMinutes(state.every);
+  if (every === null || every < RULES.everyMin || every > RULES.everyMax) errors.push("Update interval must be 5 to 60 minutes, like 5m, 30m or 1h.");
+  if (!errors.length && every > dur) errors.push("The update interval cannot be longer than the watch time.");
+  var cmd = "/monitor " + state.cp + " " + state.dir + " " + state.th + " " + String(state.dur).trim().toLowerCase() + " " + String(state.every).trim().toLowerCase();
+  var cpName = state.cp === "tuas" ? "Tuas" : "Woodlands", dirName = state.dir === "jbsg" ? "JB to SG" : "SG to JB";
+  var says = errors.length ? "" : "Watch " + cpName + " " + dirName + " for " + state.dur + ". Every " + state.every +
+    " you get the time. You get a GO, with sound, whenever it is " + th + " min or less.";
+  return { ok: errors.length === 0, command: cmd, errors: errors, says: says };
+}
+
+// ---- page ----
+(function () {
+  if (typeof document === "undefined") return;
+  var $ = function (id) { return document.getElementById(id); };
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var inTelegram = !!(tg && tg.initData);
+  if (inTelegram) { document.documentElement.setAttribute("data-tg", ""); tg.ready(); tg.expand(); }
+
+  var state = { cp: "woodlands", dir: "sgjb", th: "60", dur: "2h", every: "15m" };
+
+  function chips(containerId, name, values, selected, label) {
+    var host = $(containerId);
+    values.forEach(function (v) {
+      var l = document.createElement("label");
+      var i = document.createElement("input"); i.type = "radio"; i.name = name; i.value = String(v); i.checked = String(v) === String(selected);
+      var s = document.createElement("span"); s.className = "chip"; s.textContent = label ? label(v) : String(v);
+      l.appendChild(i); l.appendChild(s); host.appendChild(l);
+    });
+  }
+  chips("th-chips", "th", TH_CHOICES, state.th, function (v) { return v + " min"; });
+  chips("dur-chips", "dur", DUR_CHOICES, state.dur);
+  chips("every-chips", "every", EVERY_CHOICES, state.every);
+
+  function render() {
+    var r = build(state);
+    $("cmd").textContent = r.command;
+    $("says").textContent = r.says;
+    $("says").hidden = !r.says;
+    $("err").textContent = r.errors.join(" ");
+    $("err").hidden = r.ok;
+    $("start").disabled = !r.ok;
+    $("copy").disabled = !r.ok;
+    if (inTelegram) { r.ok ? tg.MainButton.show() : tg.MainButton.hide(); }
+    return r;
+  }
+
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t.type !== "radio") return;
+    state[t.name] = t.value;
+    if (t.name === "th") $("th-custom").value = "";
+    if (t.name === "dur") $("dur-custom").value = "";
+    if (t.name === "every") $("every-custom").value = "";
+    render();
+  });
+  function custom(inputId, key, groupName) {
+    $(inputId).addEventListener("input", function (e) {
+      var v = e.target.value.trim();
+      if (!v) return;
+      state[key] = v;
+      document.querySelectorAll('input[name="' + groupName + '"]').forEach(function (r) { r.checked = false; });
+      render();
+    });
+  }
+  custom("th-custom", "th", "th"); custom("dur-custom", "dur", "dur"); custom("every-custom", "every", "every");
+
+  function start() {
+    var r = render();
+    if (!r.ok) return;
+    try { tg.sendData(r.command); } catch (e) { $("note").textContent = "Open this from the Build a watch button in the bot to send it. You can also copy the command and paste it into the chat."; }
+  }
+  $("start").addEventListener("click", start);
+  $("copy").addEventListener("click", function () {
+    var r = render(); if (!r.ok) return;
+    var done = function () { $("note").textContent = "Copied. Paste it into the chat with the bot."; };
+    var fail = function () { $("note").textContent = "Press and hold the command above to copy it."; };
+    try { navigator.clipboard.writeText(r.command).then(done, fail); } catch (e) { fail(); }
+  });
+
+  if (inTelegram) {
+    $("start").hidden = true; // Telegram's own main button does the same
+    tg.MainButton.setText("Start watching");
+    tg.MainButton.onClick(start);
+    $("note").textContent = "Sent as one message. The bot replies within about a minute.";
+  } else {
+    $("note").textContent = "Not opened inside Telegram: copy the command and paste it into the chat with the bot.";
+  }
+  render();
+})();
+</script>
+</body>
+</html>
