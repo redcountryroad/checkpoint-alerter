@@ -1,6 +1,6 @@
 # Checkpoint alerter
 
-Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It sends you an estimate every 15 minutes while it watches, and a loud GO alert when the time drops to your number.
+Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you after every 15-minute check: a GO alert, with sound, whenever the time is at or below your number, and a quiet estimate when it is above.
 
 ```
 /monitor woodlands sgjb 60 2h   Woodlands, SG to JB: alert me at 60 min or less, watch 2 hours
@@ -36,12 +36,12 @@ Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. Th
 1. You send `/monitor woodlands sgjb 60 2h` to your Telegram bot.
 2. Every 15 minutes, around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
 3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid line for the checkpoint you chose: red for Woodlands, black for Tuas (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below. The dotted lines are last week and are ignored.
-4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. When the time first drops to your threshold, that message is a GO alert instead.
+4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. Whenever the time is at or below your threshold, that message is a GO alert.
 
 Rules, the same in both modes below:
 - **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next 15-minute check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
-- **An estimate every 15 minutes.** After each check, including the first one right after `/monitor`, you get one message, for example `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking. 3 min lower than the last check.` These arrive quietly, with no sound or buzz.
-- **A loud GO alert on the drop.** When the time first falls to your threshold or below you get `GO: …`, which makes a sound. While it stays at or below, you keep getting the quiet estimates. If it rises above and falls back, you get a new GO.
+- **GO whenever the condition is met.** After every check where the time is at or below your threshold you get `GO: Woodlands SG to JB is about 55 min (chart time ~14:30), at or below your 60 min. 3 min lower than the last check.` It makes a sound, on every check, not only the first.
+- **A quiet estimate otherwise.** After every check where the time is above your threshold you get `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking.` It arrives without a sound or buzz. The first check, right after `/monitor`, follows the same rules.
 - **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
 - **Every capture is archived** under `chart/<date>/`, either in this repo or, if you set it up, in a separate private repo (see "Keep captures private").
@@ -73,8 +73,8 @@ These are the choices the project was built around.
 | Command | `/monitor <checkpoint> <direction> <minutes> <duration>`, all four required. Checkpoint first, then direction |
 | Checkpoints | `woodlands` (red line) and `tuas` (black line) |
 | Directions | `sgjb` (SG to JB, top graph) and `jbsg` (JB to SG, bottom graph) |
-| Threshold | 20 to 100 minutes, the range the chart shows. The GO alert fires when the reading is at or below it, once per drop |
-| Updates | An estimate after every 15-minute check, starting with the first. Routine estimates are sent quietly, the GO alert with sound. Silence means a problem, not "above your number" |
+| Threshold | 20 to 100 minutes, the range the chart shows. A GO is sent on every check where the reading is at or below it |
+| Updates | A message after every 15-minute check, starting with the first. At or below your threshold: a GO alert with sound, every check. Above it: a quiet estimate. Silence means a problem |
 | Duration | Chosen by the user each time: 15 minutes to 24 hours, counted from when the command was sent. No fixed daily window |
 | Check rate | One chart check per 15-minute slot, around the clock while monitoring. The chart changes every 15 minutes |
 | Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every 15 minutes or every minute. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |

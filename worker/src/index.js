@@ -127,9 +127,9 @@ const GUIDE = [
   "/pin - send this guide again and pin it in the chat",
   "",
   "<b>What you get</b>",
-  "An estimate every 15 minutes while I watch, starting right away. " +
-    "When the time first drops to your number you get a GO alert, and again if it rises and drops back. " +
-    "Estimates arrive quietly. Only the GO alert makes a sound. " +
+  "A message after every 15-minute check, starting right away. " +
+    "Whenever the time is at or below your number you get a GO alert, with sound, on every check. " +
+    "While it is above your number you get a quiet estimate instead. " +
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
 
@@ -318,7 +318,7 @@ async function startMonitor(env, ctx, { checkpoint, direction, threshold, durati
   const next = { active: true, checkpoint, direction, threshold, until, below: null };
   await saveState(env, next);
   ctx.waitUntil(runCheck(env, next));
-  return `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. I will send you an estimate every 15 min until ${untilLabel(until, now)} SGT, starting with this one.`;
+  return `Monitoring started: ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]}. Every 15 min until ${untilLabel(until, now)} SGT, starting now, I will send a GO whenever it is at or below ${threshold} min, and a quiet estimate when it is above.`;
 }
 
 async function handleCommand(env, ctx, cmd, arg, sentAt) {
@@ -411,16 +411,10 @@ export async function applyReport(env, report, nowOverride) {
   const previous = state.last?.minutes;
   const below = minutes <= state.threshold;
   state.last = { minutes, chartTime: clock(hours), at: now.label };
-  const shouldAlert = below && state.below !== true; // the GO alert fires on the drop
   state.below = below;
   await saveState(env, state);
   const v = minutes >= 100 ? "100+" : minutes;
   const when = `chart time ~${clock(hours)}`;
-  if (shouldAlert) {
-    await send(env, `GO: ${label} is about ${v} min (${when}), at or below your ${state.threshold} min.`);
-    return "alerted";
-  }
-  // Every other check still sends the estimate, quietly.
   let trend = "";
   if (previous !== undefined && minutes < 100 && previous < 100) {
     trend = minutes === previous
@@ -428,9 +422,11 @@ export async function applyReport(env, report, nowOverride) {
       : ` ${Math.abs(minutes - previous)} min ${minutes > previous ? "higher" : "lower"} than the last check.`;
   }
   if (below) {
-    await send(env, `${label}: about ${v} min (${when}). Still at or below your ${state.threshold} min.${trend}`, true);
-    return "still below";
+    // The condition is met: a GO, with sound, on every check.
+    await send(env, `GO: ${label} is about ${v} min (${when}), at or below your ${state.threshold} min.${trend}`);
+    return "alerted";
   }
+  // Otherwise just the estimate, quietly.
   await send(env, `${label}: about ${v} min (${when}). Above your ${state.threshold} min, so I will keep checking.${trend}`, true);
   return "above";
 }

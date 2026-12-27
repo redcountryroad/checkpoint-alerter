@@ -58,9 +58,9 @@ GUIDE = (
     "/pin - send this guide again and pin it in the chat\n"
     "\n"
     "<b>What you get</b>\n"
-    "An estimate every 15 minutes while I watch, starting right away. "
-    "When the time first drops to your number you get a GO alert, and again if it rises and drops back. "
-    "Estimates arrive quietly. Only the GO alert makes a sound. "
+    "A message after every 15-minute check, starting right away. "
+    "Whenever the time is at or below your number you get a GO alert, with sound, on every check. "
+    "While it is above your number you get a quiet estimate instead. "
     "Times are read from the chart image, so they are approximate."
 )
 HELP = GUIDE
@@ -246,9 +246,9 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
         state.clear()
         state.update({"active": True, "checkpoint": checkpoint, "direction": direction, "threshold": threshold,
                       "until": until, "below": None})
-        send(f"Monitoring started: I will alert you when {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]} is at or below "
-             f"{threshold} min. I will send you an estimate every 15 min until {until_label(until, now)} SGT, "
-             "starting with this one.")
+        send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every 15 min until "
+             f"{until_label(until, now)} SGT, starting now, I will send a GO whenever it is at or below "
+             f"{threshold} min, and a quiet estimate when it is above.")
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
@@ -343,21 +343,20 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     previous = (state.get("last") or {}).get("minutes")
     below = minutes <= state["threshold"]
     state["last"] = {"minutes": minutes, "chartTime": clock(hours), "at": now["label"]}
-    should_alert = below and state.get("below") is not True  # the GO alert fires on the drop
     state["below"] = below
     v = "100+" if minutes >= 100 else minutes
     when = f"chart time ~{clock(hours)}"
-    if should_alert:
-        send(f"GO: {label} is about {v} min ({when}), at or below your {state['threshold']} min.")
-        return "alerted"
-    # Every other check still sends the estimate, quietly.
-    if previous is None or minutes >= 100 or previous >= 100 or minutes == previous:
-        trend = "" if previous is None else (" Same as the last check." if minutes == previous else "")
+    if previous is None or minutes >= 100 or previous >= 100:
+        trend = ""
+    elif minutes == previous:
+        trend = " Same as the last check."
     else:
         trend = f" {abs(minutes - previous)} min {'higher' if minutes > previous else 'lower'} than the last check."
     if below:
-        send(f"{label}: about {v} min ({when}). Still at or below your {state['threshold']} min.{trend}", silent=True)
-        return "still below"
+        # The condition is met: a GO, with sound, on every check.
+        send(f"GO: {label} is about {v} min ({when}), at or below your {state['threshold']} min.{trend}")
+        return "alerted"
+    # Otherwise just the estimate, quietly.
     send(f"{label}: about {v} min ({when}). Above your {state['threshold']} min, so I will keep checking.{trend}", silent=True)
     return "above"
 
