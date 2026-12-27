@@ -62,6 +62,30 @@ Use **one** mode per bot. Both read Telegram updates, so they cannot run togethe
 
 Never paste a secret into a file, an issue or a chat. Type it only where a step says so.
 
+## Settings and decisions
+
+These are the choices the project was built around.
+
+| Topic | Decision |
+|---|---|
+| Repository | Public, so GitHub Actions minutes are unlimited. No secrets, tokens, chat IDs or personal details are stored in it. Commits use a GitHub `noreply` address |
+| Command | `/monitor <checkpoint> <direction> <minutes> <duration>`, all four required. Checkpoint first, then direction |
+| Checkpoints | `woodlands` (red line) and `tuas` (black line) |
+| Directions | `sgjb` (SG to JB, top graph) and `jbsg` (JB to SG, bottom graph) |
+| Threshold | 20 to 100 minutes, the range the chart shows. The alert fires when the reading is at or below it, once per drop |
+| Duration | Chosen by the user each time: 15 minutes to 24 hours, counted from when the command was sent. No fixed daily window |
+| Check rate | One chart check per 15-minute slot, around the clock while monitoring. The chart changes every 15 minutes |
+| Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every 15 minutes or every minute. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |
+| Runner | `ubuntu-24.04`, pinned. `ubuntu-latest` moved to 26.04, which this Playwright version does not support |
+| Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived in `chart/<date>/` |
+| Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
+| Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check |
+| Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
+| Guide | `/start`, `/help` and `/pin` send the guide with a button keyboard. `/pin` pins it in the chat |
+| Holidays | Not used. Monitoring runs when you ask for it, on any day |
+
+**Accuracy.** Readings come from the chart image, so they are approximate, usually within a few minutes. For **Woodlands SG to JB**, the black Tuas dot can sit on top of the red end point, which can make that one read a few minutes high. This is noticeable only if your threshold is close to the current time.
+
 ## Common steps (both modes)
 
 ### 1. Create the Telegram bot
@@ -95,9 +119,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 1. In cron-job.org **Settings**, set the timezone to `Asia/Singapore`.
 2. **Create cronjob**:
    - **URL:** `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture-checkpoint.yml/dispatches`
-   - **Schedule → User-defined:** every day of the month, every month, **all days of the week**, **every hour**, minutes **0, 15, 30, 45**. In cron terms: `*/15 * * * *`.
-
-   **Faster replies (optional):** set the job to every minute (`* * * * *`). The bot then answers your commands within about a minute. It still checks the chart only once per 15-minute slot, because the chart only changes every 15 minutes, so alerts and captures are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
+   - **Schedule:** either pick **Every 15 minutes**, or choose **Custom** with every day of the month, every month, all days of the week, every hour and minutes 0, 15, 30 and 45. In cron terms: `*/15 * * * *`. Do not limit the hours: a session can start at any time.
    - **Advanced → Request method:** `POST`
    - **Headers:**
      - `Authorization: Bearer <your GitHub token from step 2>`
@@ -107,6 +129,8 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
    - **Request body:** `{"ref":"main"}`
    - Turn on **Notify on failure**.
 3. Use **Test run**. HTTP **204** means success, and a run appears in the repo's **Actions** tab.
+
+**Faster replies (optional).** Set the job to every minute (`* * * * *`). The bot then answers your commands within about a minute. It still checks the chart only once per 15-minute slot, because the chart only changes every 15 minutes, so captures and alerts are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
 
 ### A4. Use it
 Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply (about a minute if you set the job to run every minute). When monitoring is off, each run takes a few seconds and does not install or open a browser.
@@ -174,11 +198,11 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 | `chart/` | Archived captures |
 
 ## Security notes
-- **Secrets** live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored.
+- **Secrets** live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
 - Only messages from **your chat ID** are obeyed. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.
 - The workflow has no pull-request trigger, so forks cannot run it or read its secrets.
-- **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the archived charts, the Actions logs and (mode A) `state/monitor.json`. The capture times show when you monitored.
+- **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the archived charts, the Actions logs and (mode A) `state/monitor.json`. The capture times and `state/monitor.json` show when you monitored and which checkpoint, direction and threshold you chose. They hold no names, tokens or chat IDs.
 - Do not commit your Worker URL, chat ID or tokens anywhere in the repo. Every value in this README in angle brackets, such as `<TOKEN>` or `<owner>`, is a placeholder.
 - **Keep your identity out of commits:** in GitHub **Settings → Emails**, turn on **Keep my email addresses private** and **Block command line pushes that expose my email**. Commit with your `…@users.noreply.github.com` address.
 - Before publishing a fork, search it for leftovers, for example `git grep -nEi "token|secret|@gmail|chat_id"`, and check `git log --format='%ae' | sort -u`.
