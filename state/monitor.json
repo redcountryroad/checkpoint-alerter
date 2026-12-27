@@ -5,13 +5,13 @@
   "direction": "sgjb",
   "every": 10,
   "last": {
-    "at": "01:15",
-    "chartTime": "01:00",
-    "minutes": 30
+    "at": "01:30",
+    "chartTime": "01:15",
+    "minutes": 29
   },
   "offset": 626171110,
   "readWarned": false,
-  "slot": 2997320,
+  "slot": 2997321,
   "staleWarned": false,
   "threshold": 60,
   "until": 1798429887
