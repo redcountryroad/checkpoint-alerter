@@ -92,6 +92,8 @@ jobs:
           # With an archive repo the captures are not committed here; only the state is.
           if [ -n "$ARCHIVE_REPO" ]; then
             git add state
+            # The capture is already archived. Drop the local copy so a pull cannot clash with it.
+            git clean -fdq chart
           else
             git add chart state
           fi
