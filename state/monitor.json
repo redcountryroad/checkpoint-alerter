@@ -1,17 +1,17 @@
 {
   "active": true,
   "below": true,
-  "checkpoint": "tuas",
+  "checkpoint": "woodlands",
   "direction": "sgjb",
   "last": {
     "at": "22:00",
     "chartTime": "21:30",
-    "minutes": 20
+    "minutes": 49
   },
-  "offset": 626171092,
+  "offset": 626171093,
   "readWarned": false,
   "slot": 1998200,
   "staleWarned": false,
   "threshold": 60,
-  "until": 1798385383
+  "until": 1798387276
 }
