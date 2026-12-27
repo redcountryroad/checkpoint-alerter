@@ -28,6 +28,7 @@ MIN_THRESHOLD = 20             # the chart axis starts at 20
 MAX_THRESHOLD = 100            # ... and tops out at 100+
 MIN_DURATION = 15              # shortest monitoring time, in minutes
 MAX_DURATION = 24 * 60         # longest: 24 hours
+SLOT_SECONDS = 15 * 60         # how often the chart is checked while monitoring
 
 CHECKPOINTS = {"woodlands": "Woodlands", "tuas": "Tuas"}
 DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
@@ -298,7 +299,11 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
             send(f"Monitoring ended ({until_label(until, now)} reached). "
                  "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.")
         else:
-            due = True
+            # The chart only changes every 15 minutes, so check once per slot even if
+            # this runs more often (for example every minute). A new /monitor checks at once.
+            slot = now["epoch"] // SLOT_SECONDS
+            due = state.get("slot") != slot
+            state["slot"] = slot
     state["offset"] = new_offset
     save_state(state)
     return due

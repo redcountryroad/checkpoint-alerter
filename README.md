@@ -55,7 +55,7 @@ Who starts the workflow every 15 minutes, and where the state lives, is the only
 | Timer | [cron-job.org](https://cron-job.org) calls the GitHub API | The Worker's own free cron trigger |
 | Telegram commands | Read by the workflow every 15 min, so up to 15 min delay | Answered instantly by the Worker |
 | State | `state/monitor.json` in this repo (visible if the repo is public) | Cloudflare KV, private |
-| Runs while idle | About 96 short runs a day, free in a public repo | None |
+| Runs while idle | 96 short runs a day (every 15 min) or 1,440 (every minute), free in a public repo | None |
 | Accounts needed | GitHub, Telegram, cron-job.org | GitHub, Telegram, Cloudflare |
 
 Use **one** mode per bot. Both read Telegram updates, so they cannot run together on the same bot. Pick A for the least setup, or B for instant replies and no idle runs.
@@ -95,7 +95,9 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 1. In cron-job.org **Settings**, set the timezone to `Asia/Singapore`.
 2. **Create cronjob**:
    - **URL:** `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture-checkpoint.yml/dispatches`
-   - **Schedule → User-defined:** every day of the month, every month, **all days of the week**, **every hour**, minutes **0, 15, 30, 45**
+   - **Schedule → User-defined:** every day of the month, every month, **all days of the week**, **every hour**, minutes **0, 15, 30, 45**. In cron terms: `*/15 * * * *`.
+
+   **Faster replies (optional):** set the job to every minute (`* * * * *`). The bot then answers your commands within about a minute. It still checks the chart only once per 15-minute slot, because the chart only changes every 15 minutes, so alerts and captures are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
    - **Advanced → Request method:** `POST`
    - **Headers:**
      - `Authorization: Bearer <your GitHub token from step 2>`
@@ -107,7 +109,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 3. Use **Test run**. HTTP **204** means success, and a run appears in the repo's **Actions** tab.
 
 ### A4. Use it
-Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply. When monitoring is off, each run takes a few seconds and does not install or open a browser.
+Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply (about a minute if you set the job to run every minute). When monitoring is off, each run takes a few seconds and does not install or open a browser.
 
 The first run after setup ignores any messages already waiting for the bot (to avoid obeying old commands), so send your first `/monitor` after that run. The duration counts from when you sent the message, not from when the workflow reads it.
 
