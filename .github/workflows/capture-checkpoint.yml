@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   capture:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is moving to 26.04, which this Playwright version does not support.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       # Set WORKER_URL (a secret) only if you use the Cloudflare Worker.
