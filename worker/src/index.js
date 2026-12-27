@@ -122,32 +122,20 @@ export function parseMonitor(arg) {
 const GUIDE = [
   "<b>Checkpoint Alerter guide</b>",
   "",
-  "<b>Quick start:</b> tap /monitor below the message box, then pick the checkpoint, direction, minutes and duration from the buttons. No typing needed.",
-  "",
-  "<b>Or type it in one go:</b>",
+  "Tap <b>Build a watch</b> (or /monitor) below, choose your options and press Start. Or type:",
   "<code>/monitor woodlands sgjb 60 2h</code>",
-  "<code>/monitor tuas jbsg 45 90m</code>",
   "<code>/monitor tuas jbsg 45 90m 30m</code>",
-  "Tap a command above to copy it, then change the numbers.",
   "",
-  "<b>The parts</b>",
-  "1. Checkpoint: woodlands (red line) or tuas (black line)",
-  "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)",
-  "3. Minutes: 20 to 100. I alert you when the time is at or below this.",
-  "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)",
-  "5. Update every (optional): how often I check and message you, from 5m to 60m, like 5m, 30m or 1h. Without it, every 15m.",
+  "<b>Checkpoint</b> woodlands or tuas",
+  "<b>Direction</b> sgjb (SG to JB) or jbsg (JB to SG)",
+  "<b>Minutes</b> 20 to 100. GO when the time is at or below this",
+  "<b>Duration</b> how long to watch, 15m to 24h, like 90m or 2h",
+  "<b>Every</b> (optional) update interval, 5m to 60m. Default 15m",
   "",
-  "<b>Other commands</b>",
-  "/status - show what I am watching and the latest reading",
-  "/stop - stop watching",
-  "/help - show this guide",
-  "/pin - send this guide again and pin it in the chat",
+  "You get an estimate every check, and a GO with sound whenever it is at or below your number. " +
+    "Times come from the chart image, so they are approximate.",
   "",
-  "<b>What you get</b>",
-  "A message after every check, starting right away, every 15 minutes unless you chose another interval. " +
-    "Whenever the time is at or below your number you get a GO alert, with sound, on every check. " +
-    "While it is above your number you get a quiet estimate instead. " +
-    "Times are read from the chart image, so they are approximate.",
+  "/status  /stop  /pin  /help",
 ].join("\n");
 
 // The "Build a watch" mini app (docs/index.html on GitHub Pages). Set WEBAPP_URL to override;
