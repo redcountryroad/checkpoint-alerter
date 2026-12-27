@@ -3,23 +3,26 @@
 Tell a Telegram bot when you want to watch the Woodlands checkpoint, and it messages you when the **SG to JB** travel time at Woodlands drops to a threshold you choose.
 
 ```
-/monitor 60     start watching today; alert me when it is 60 min or less
-/status         show the setting and the latest reading
-/stop           stop watching
+/monitor 60         watch until 17:45; alert me when it is 60 min or less
+/monitor 60 2h      same, but stop after 2 hours
+/monitor 45 90m     alert at 45 min or less, stop after 90 minutes
+/status             show the setting and the latest reading
+/stop               stop watching
 ```
 
 Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page at most once every 15 minutes, and only while someone is monitoring.
 
 ## How it works
 
-1. You send `/monitor 60` to your Telegram bot.
+1. You send `/monitor 60` (or `/monitor 60 2h`) to your Telegram bot.
 2. Every 15 minutes (08:00–17:45 Singapore time) something starts the GitHub workflow in this repo.
 3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid red Woodlands SG to JB line (`scripts/chart_reader.py`).
 4. You get a Telegram message when the time drops to your threshold.
 
 Rules, the same in both modes below:
 - **One alert per drop.** You are told when the time first falls to your threshold or below, and again only if it rises above and falls back.
-- **Monitoring ends itself** at 17:45 SGT. Send `/monitor` again on the next day you want it. If you send it after 17:45, it starts at 08:00 the next day.
+- **You choose the threshold and, optionally, how long to watch.** The threshold is 20 to 100 minutes. The duration is written `90m`, `2h` or `1h30m`, from 15 minutes to 10 hours, and counts from when you send the command (or from 08:00 if you send it earlier). `for` is optional: `/monitor 60 for 2h`. Without a duration it runs until 17:45.
+- **Monitoring ends itself** at the end of the duration, rounded up to the next 15-minute check, or at 17:45 SGT, whichever is first. Send `/monitor` again to start a new session. If you send it after 17:45, it starts at 08:00 the next day.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
 - **Every capture is archived** under `chart/`.
 - Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Thresholds from 20 to 100 are accepted, the range the chart shows.
@@ -145,7 +148,7 @@ Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring star
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
-| `state/monitor.json` | Mode A only: on/off, threshold, last reading |
+| `state/monitor.json` | Mode A only: on/off, threshold, end time, last reading |
 | `chart/` | Archived captures |
 
 ## Security notes

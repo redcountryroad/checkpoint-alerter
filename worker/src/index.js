@@ -14,6 +14,8 @@ const WINDOW_START = 8 * 60;          // 08:00 SGT, in minutes
 const WINDOW_END = 17 * 60 + 45;      // 17:45 SGT
 const MIN_THRESHOLD = 20;             // the chart axis starts at 20
 const MAX_THRESHOLD = 100;            // ... and tops out at 100+
+const MIN_DURATION = 15;              // shortest monitoring time, in minutes
+const MAX_DURATION = 600;             // longest (the window is 9h45m anyway)
 const STATE_KEY = "state";
 const WORKFLOW_FILE = "capture-checkpoint.yml";
 
@@ -61,9 +63,36 @@ export function parseThreshold(arg) {
   return n >= MIN_THRESHOLD && n <= MAX_THRESHOLD ? n : null;
 }
 
+// "90m", "2h", "1h30m" -> minutes, or null if invalid or out of range.
+export function parseDuration(text) {
+  const m = /^(?:(\d{1,2})h)?(?:(\d{1,3})m)?$/.exec(String(text).toLowerCase());
+  if (!m || (!m[1] && !m[2])) return null;
+  const total = Number(m[1] || 0) * 60 + Number(m[2] || 0);
+  return total >= MIN_DURATION && total <= MAX_DURATION ? total : null;
+}
+
+// "60", "60 2h" or "60 for 90m" -> { threshold, duration } (duration null = until 17:45), or null.
+export function parseMonitor(arg) {
+  let parts = String(arg).toLowerCase().split(/\s+/).filter(Boolean);
+  if (parts.length === 3 && parts[1] === "for") parts = [parts[0], parts[2]];
+  if (parts.length < 1 || parts.length > 2) return null;
+  const threshold = parseThreshold(parts[0]);
+  if (threshold === null) return null;
+  if (parts.length === 1) return { threshold, duration: null };
+  const duration = parseDuration(parts[1]);
+  return duration === null ? null : { threshold, duration };
+}
+
+// The last check slot, in minutes after midnight: a 15-minute slot, never after 17:45.
+export function endMinute(start, duration) {
+  if (duration === null) return WINDOW_END;
+  return Math.min(Math.ceil((start + duration) / 15) * 15, WINDOW_END);
+}
+
 const HELP =
   "Commands:\n" +
-  "/monitor <minutes> - watch SG to JB today and tell me when Woodlands is at or below that time (e.g. /monitor 60)\n" +
+  "/monitor <minutes> [duration] - tell me when Woodlands SG to JB is at or below that time. " +
+  "Duration is optional: 90m, 2h or 1h30m (default: until 17:45). Examples: /monitor 60, /monitor 60 2h\n" +
   "/stop - stop monitoring\n" +
   "/status - show the current setting and latest reading";
 
@@ -126,7 +155,8 @@ async function runCheck(env, state) {
 function describeState(state, now) {
   if (!state.active) return "Not monitoring. Send /monitor <minutes> to start.";
   const when = state.date === now.date ? "today" : `from ${state.date} 08:00`;
-  let text = `Monitoring ${when}: alert when Woodlands SG to JB is at or below ${state.threshold} min (checks every 15 min, 08:00-17:45 SGT).`;
+  const until = clock((state.until ?? WINDOW_END) / 60);
+  let text = `Monitoring ${when}: alert when Woodlands SG to JB is at or below ${state.threshold} min (checks every 15 min, 08:00-${until} SGT).`;
   if (state.last) {
     const v = state.last.minutes >= 100 ? "100+" : state.last.minutes;
     text += `\nLatest: about ${v} min (chart time ~${state.last.chartTime}).`;
@@ -143,20 +173,24 @@ async function handleCommand(env, ctx, cmd, arg) {
   const state = await loadState(env);
 
   if (cmd === "monitor") {
-    const threshold = parseThreshold(arg);
-    if (threshold === null) {
-      return send(env, `Please give a number from ${MIN_THRESHOLD} to ${MAX_THRESHOLD}, e.g. /monitor 60`);
+    const parsed = parseMonitor(arg);
+    if (parsed === null) {
+      return send(env, `Please give a threshold from ${MIN_THRESHOLD} to ${MAX_THRESHOLD} minutes, and optionally how long to watch (${MIN_DURATION}m to 10h), e.g. /monitor 60 or /monitor 60 2h`);
     }
+    const { threshold, duration } = parsed;
     const date = now.minutes > WINDOW_END ? tomorrow(now.date) : now.date;
-    const next = { active: true, threshold, date, below: null };
+    const start = date === now.date ? Math.max(now.minutes, WINDOW_START) : WINDOW_START;
+    const until = endMinute(start, duration);
+    const end = clock(until / 60);
+    const next = { active: true, threshold, date, until, below: null };
     await saveState(env, next);
     if (date === now.date && now.minutes >= WINDOW_START) {
-      await send(env, `Monitoring started: I will alert you when Woodlands SG to JB is at or below ${threshold} min. Checking now, then every 15 min until 17:45.`);
+      await send(env, `Monitoring started: I will alert you when Woodlands SG to JB is at or below ${threshold} min. Checking now, then every 15 min until ${end}.`);
       ctx.waitUntil(runCheck(env, next));
     } else if (date === now.date) {
-      await send(env, `Monitoring set for today at or below ${threshold} min. Checks start at 08:00.`);
+      await send(env, `Monitoring set for today at or below ${threshold} min. Checks start at 08:00 and run until ${end}.`);
     } else {
-      await send(env, `It is past 17:45, so monitoring at or below ${threshold} min starts tomorrow at 08:00.`);
+      await send(env, `It is past 17:45, so monitoring at or below ${threshold} min starts tomorrow at 08:00 and runs until ${end}.`);
     }
     return;
   }
@@ -261,9 +295,10 @@ export async function scheduled(env) {
   }
   if (state.date > now.date) return; // waiting for tomorrow
 
-  if (now.minutes > WINDOW_END) {
+  const until = state.until ?? WINDOW_END;
+  if (now.minutes > until) {
     await saveState(env, { active: false });
-    await send(env, "Monitoring ended for today (17:45 passed). Send /monitor <minutes> to start again.");
+    await send(env, `Monitoring ended (${clock(until / 60)} passed). Send /monitor <minutes> to start again.`);
     return;
   }
   if (now.minutes >= WINDOW_START) await runCheck(env, state);
