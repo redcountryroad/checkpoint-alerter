@@ -51,7 +51,7 @@ Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. Th
 
 Rules, the same in both modes below:
 - **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
-- **GO whenever the condition is met.** After every check where the time is at or below your threshold you get `GO: Woodlands SG to JB is about 55 min (chart time ~14:30), at or below your 60 min. 3 min lower than the last check.` It makes a sound, on every check, not only the first.
+- **GO whenever the condition is met.** After every check where the time is at or below your threshold you get `🟢 GO: Woodlands SG to JB is about 55 min (chart time ~14:30), at or below your 60 min. 3 min lower than the last check.` It makes a sound, on every check, not only the first.
 - **A quiet estimate otherwise.** After every check where the time is above your threshold you get `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking.` It arrives without a sound or buzz. The first check, right after `/monitor`, follows the same rules.
 - **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.

@@ -49,7 +49,7 @@ GUIDE = (
     "<b>Duration</b> how long to watch, 15m to 24h, like 90m or 2h\n"
     "<b>Every</b> (optional) update interval, 5m to 60m. Default 15m\n"
     "\n"
-    "You get an estimate every check, and a GO with sound whenever it is at or below your number. "
+    "You get an estimate every check, and a \U0001F7E2 GO with sound whenever it is at or below your number. "
     "Times come from the chart image, so they are approximate.\n"
     "\n"
     "/status  /stop  /pin  /help"
@@ -416,7 +416,7 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
         trend = f" {abs(minutes - previous)} min {'higher' if minutes > previous else 'lower'} than the last check."
     if below:
         # The condition is met: a GO, with sound, on every check.
-        send(f"GO: {label} is about {v} min ({when}), at or below your {state['threshold']} min.{trend}")
+        send(f"\U0001F7E2 GO: {label} is about {v} min ({when}), at or below your {state['threshold']} min.{trend}")
         return "alerted"
     # Otherwise just the estimate, quietly.
     send(f"{label}: about {v} min ({when}). Above your {state['threshold']} min, so I will keep checking.{trend}", silent=True)

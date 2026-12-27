@@ -132,7 +132,7 @@ const GUIDE = [
   "<b>Duration</b> how long to watch, 15m to 24h, like 90m or 2h",
   "<b>Every</b> (optional) update interval, 5m to 60m. Default 15m",
   "",
-  "You get an estimate every check, and a GO with sound whenever it is at or below your number. " +
+  "You get an estimate every check, and a \u{1F7E2} GO with sound whenever it is at or below your number. " +
     "Times come from the chart image, so they are approximate.",
   "",
   "/status  /stop  /pin  /help",
@@ -477,7 +477,7 @@ export async function applyReport(env, report, nowOverride) {
   }
   if (below) {
     // The condition is met: a GO, with sound, on every check.
-    await send(env, `GO: ${label} is about ${v} min (${when}), at or below your ${state.threshold} min.${trend}`);
+    await send(env, `\u{1F7E2} GO: ${label} is about ${v} min (${when}), at or below your ${state.threshold} min.${trend}`);
     return "alerted";
   }
   // Otherwise just the estimate, quietly.
