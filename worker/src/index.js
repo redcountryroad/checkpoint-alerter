@@ -359,7 +359,7 @@ async function startMonitor(env, ctx, { checkpoint, direction, threshold, durati
   const next = { active: true, checkpoint, direction, threshold, until, every, slot: Math.floor(now.epoch / (every * 60)), below: null };
   await saveState(env, next);
   ctx.waitUntil(runCheck(env, next));
-  return `Monitoring started: ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]}. Every ${every} min until ${untilLabel(until, now)} SGT, starting now, I will send a GO whenever it is at or below ${threshold} min, and a quiet estimate when it is above.`;
+  return `Monitoring started: ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]}. Every ${every} min until ${untilLabel(until, now)} SGT, starting now, I will send a \u{1F7E2} GO whenever it is at or below ${threshold} min, and a quiet estimate when it is above.`;
 }
 
 async function handleCommand(env, ctx, cmd, arg, sentAt) {

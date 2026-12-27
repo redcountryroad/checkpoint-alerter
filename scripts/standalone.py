@@ -297,7 +297,7 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
         state.update({"active": True, "checkpoint": checkpoint, "direction": direction, "threshold": threshold,
                       "until": until, "every": every, "below": None})
         send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every {every} min until "
-             f"{until_label(until, now)} SGT, starting now, I will send a GO whenever it is at or below "
+             f"{until_label(until, now)} SGT, starting now, I will send a \U0001F7E2 GO whenever it is at or below "
              f"{threshold} min, and a quiet estimate when it is above.", keyboard=active_keyboard())
     elif cmd == "stop":
         was = state.get("active")
