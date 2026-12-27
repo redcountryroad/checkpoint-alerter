@@ -154,7 +154,17 @@ Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring star
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.
 - The workflow has no pull-request trigger, so forks cannot run it or read its secrets.
 - **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the archived charts, the Actions logs and (mode A) `state/monitor.json`. The capture times show when you monitored.
-- Do not commit your Worker URL, chat ID or tokens anywhere in the repo.
+- Do not commit your Worker URL, chat ID or tokens anywhere in the repo. Every value in this README in angle brackets, such as `<TOKEN>` or `<owner>`, is a placeholder.
+- **Keep your identity out of commits:** in GitHub **Settings → Emails**, turn on **Keep my email addresses private** and **Block command line pushes that expose my email**. Commit with your `…@users.noreply.github.com` address.
+- Before publishing a fork, search it for leftovers, for example `git grep -nEi "token|secret|@gmail|chat_id"`, and check `git log --format='%ae' | sort -u`.
+
+## Troubleshooting
+- **cron-job.org shows 401 or 403:** the GitHub token is wrong, expired, or lacks **Actions: Read and write** on this repository.
+- **cron-job.org shows 404:** check `<owner>/<repo>` in the URL and that the workflow file is `capture-checkpoint.yml` on the `main` branch.
+- **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
+- **My first `/monitor` was ignored (mode A):** the first run skips messages sent before it. Send the command again after that run finishes.
+- **No alerts:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
+- **If a token is ever exposed** (pasted in a chat, issue or commit): revoke it straight away, with `/revoke` in @BotFather for the bot token or in GitHub settings for the GitHub token, then update the secret where it is stored.
 
 ## Maintenance
 - **GitHub token expiry:** renew the token before it expires. In mode A, update the Authorization header in cron-job.org. In mode B, run `npx wrangler@4 secret put GITHUB_TOKEN`; the Worker also messages you if GitHub refuses a run.
