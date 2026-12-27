@@ -1,4 +1,18 @@
 {
-  "active": false,
-  "offset": 626171108
+  "active": true,
+  "below": true,
+  "checkpoint": "tuas",
+  "direction": "jbsg",
+  "every": 5,
+  "last": {
+    "at": "23:15",
+    "chartTime": "23:00",
+    "minutes": 35
+  },
+  "offset": 626171109,
+  "readWarned": false,
+  "slot": 5994615,
+  "staleWarned": false,
+  "threshold": 100,
+  "until": 1798386547
 }
