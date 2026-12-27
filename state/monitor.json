@@ -1,4 +1,8 @@
 {
-  "active": false,
-  "offset": 626171085
+  "active": true,
+  "below": null,
+  "date": "2026-12-28",
+  "offset": 626171087,
+  "threshold": 60,
+  "until": 600
 }
