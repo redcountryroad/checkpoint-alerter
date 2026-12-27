@@ -57,7 +57,10 @@ GUIDE = (
     "/help - show this guide\n"
     "/pin - send this guide again and pin it in the chat\n"
     "\n"
-    "I check every 15 minutes and alert once each time the time drops to your number. "
+    "<b>What you get</b>\n"
+    "An estimate every 15 minutes while I watch, starting right away. "
+    "When the time first drops to your number you get a GO alert, and again if it rises and drops back. "
+    "Estimates arrive quietly. Only the GO alert makes a sound. "
     "Times are read from the chart image, so they are approximate."
 )
 HELP = GUIDE
@@ -176,9 +179,11 @@ def telegram(method: str, params: dict):
         raise RuntimeError(f"Telegram {method} failed") from None
 
 
-def send(text: str) -> None:
+def send(text: str, silent: bool = False) -> None:
+    """Send a Telegram message. silent=True delivers it without a sound or buzz."""
     try:
-        telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text})
+        telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text,
+                                 "disable_notification": silent})
     except RuntimeError as e:
         print(e, file=sys.stderr)
 
@@ -215,7 +220,7 @@ def describe(state: dict, now: dict) -> str:
     if not state.get("active"):
         return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h"
     text = (f"Monitoring {label_of(state)}: alert when it is at or below "
-            f"{state['threshold']} min. Checking every 15 min until {until_label(state['until'], now)} SGT.")
+            f"{state['threshold']} min. An estimate every 15 min until {until_label(state['until'], now)} SGT.")
     last = state.get("last")
     if last:
         v = "100+" if last["minutes"] >= 100 else last["minutes"]
@@ -242,7 +247,8 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
         state.update({"active": True, "checkpoint": checkpoint, "direction": direction, "threshold": threshold,
                       "until": until, "below": None})
         send(f"Monitoring started: I will alert you when {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]} is at or below "
-             f"{threshold} min. Checking now, then every 15 min until {until_label(until, now)} SGT.")
+             f"{threshold} min. I will send you an estimate every 15 min until {until_label(until, now)} SGT, "
+             "starting with this one.")
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
@@ -334,16 +340,26 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     state["staleWarned"] = False
 
     minutes = int(minutes)
+    previous = (state.get("last") or {}).get("minutes")
     below = minutes <= state["threshold"]
     state["last"] = {"minutes": minutes, "chartTime": clock(hours), "at": now["label"]}
-    should_alert = below and state.get("below") is not True  # alert only on the drop
+    should_alert = below and state.get("below") is not True  # the GO alert fires on the drop
     state["below"] = below
+    v = "100+" if minutes >= 100 else minutes
+    when = f"chart time ~{clock(hours)}"
     if should_alert:
-        v = "100+" if minutes >= 100 else minutes
-        send(f"GO: {label} is about {v} min (chart time ~{clock(hours)}), "
-             f"at or below your {state['threshold']} min.")
+        send(f"GO: {label} is about {v} min ({when}), at or below your {state['threshold']} min.")
         return "alerted"
-    return "still below" if below else "above"
+    # Every other check still sends the estimate, quietly.
+    if previous is None or minutes >= 100 or previous >= 100 or minutes == previous:
+        trend = "" if previous is None else (" Same as the last check." if minutes == previous else "")
+    else:
+        trend = f" {abs(minutes - previous)} min {'higher' if minutes > previous else 'lower'} than the last check."
+    if below:
+        send(f"{label}: about {v} min ({when}). Still at or below your {state['threshold']} min.{trend}", silent=True)
+        return "still below"
+    send(f"{label}: about {v} min ({when}). Above your {state['threshold']} min, so I will keep checking.{trend}", silent=True)
+    return "above"
 
 
 def report(shot: str, now: dict | None = None, send=send, read=None) -> str:

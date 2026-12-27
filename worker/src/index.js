@@ -126,7 +126,10 @@ const GUIDE = [
   "/help - show this guide",
   "/pin - send this guide again and pin it in the chat",
   "",
-  "I check every 15 minutes and alert once each time the time drops to your number. " +
+  "<b>What you get</b>",
+  "An estimate every 15 minutes while I watch, starting right away. " +
+    "When the time first drops to your number you get a GO alert, and again if it rises and drops back. " +
+    "Estimates arrive quietly. Only the GO alert makes a sound. " +
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
 
@@ -167,8 +170,9 @@ async function telegram(env, method, params, withChat = true) {
   }
 }
 
-async function send(env, text) {
-  return telegram(env, "sendMessage", { text });
+// silent = true delivers the message without a sound or buzz.
+async function send(env, text, silent = false) {
+  return telegram(env, "sendMessage", { text, disable_notification: silent });
 }
 
 // The guide, as HTML with the button keyboard. Returns the message id.
@@ -222,7 +226,7 @@ async function runCheck(env, state) {
 
 function describeState(state, now) {
   if (!state.active) return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> to start, e.g. /monitor woodlands sgjb 60 2h";
-  let text = `Monitoring ${labelOf(state)}: alert when it is at or below ${state.threshold} min. Checking every 15 min until ${untilLabel(state.until, now)} SGT.`;
+  let text = `Monitoring ${labelOf(state)}: alert when it is at or below ${state.threshold} min. An estimate every 15 min until ${untilLabel(state.until, now)} SGT.`;
   if (state.last) {
     const v = state.last.minutes >= 100 ? "100+" : state.last.minutes;
     text += `\nLatest: about ${v} min (chart time ~${state.last.chartTime}).`;
@@ -314,7 +318,7 @@ async function startMonitor(env, ctx, { checkpoint, direction, threshold, durati
   const next = { active: true, checkpoint, direction, threshold, until, below: null };
   await saveState(env, next);
   ctx.waitUntil(runCheck(env, next));
-  return `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`;
+  return `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. I will send you an estimate every 15 min until ${untilLabel(until, now)} SGT, starting with this one.`;
 }
 
 async function handleCommand(env, ctx, cmd, arg, sentAt) {
@@ -404,17 +408,31 @@ export async function applyReport(env, report, nowOverride) {
   }
   state.staleWarned = false;
 
+  const previous = state.last?.minutes;
   const below = minutes <= state.threshold;
   state.last = { minutes, chartTime: clock(hours), at: now.label };
-  const shouldAlert = below && state.below !== true; // alert only on the drop
+  const shouldAlert = below && state.below !== true; // the GO alert fires on the drop
   state.below = below;
   await saveState(env, state);
+  const v = minutes >= 100 ? "100+" : minutes;
+  const when = `chart time ~${clock(hours)}`;
   if (shouldAlert) {
-    const v = minutes >= 100 ? "100+" : minutes;
-    await send(env, `GO: ${label} is about ${v} min (chart time ~${clock(hours)}), at or below your ${state.threshold} min.`);
+    await send(env, `GO: ${label} is about ${v} min (${when}), at or below your ${state.threshold} min.`);
     return "alerted";
   }
-  return below ? "still below" : "above";
+  // Every other check still sends the estimate, quietly.
+  let trend = "";
+  if (previous !== undefined && minutes < 100 && previous < 100) {
+    trend = minutes === previous
+      ? " Same as the last check."
+      : ` ${Math.abs(minutes - previous)} min ${minutes > previous ? "higher" : "lower"} than the last check.`;
+  }
+  if (below) {
+    await send(env, `${label}: about ${v} min (${when}). Still at or below your ${state.threshold} min.${trend}`, true);
+    return "still below";
+  }
+  await send(env, `${label}: about ${v} min (${when}). Above your ${state.threshold} min, so I will keep checking.${trend}`, true);
+  return "above";
 }
 
 async function handleReport(request, env) {

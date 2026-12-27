@@ -1,6 +1,6 @@
 # Checkpoint alerter
 
-Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you when that time drops to your number.
+Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It sends you an estimate every 15 minutes while it watches, and a loud GO alert when the time drops to your number.
 
 ```
 /monitor woodlands sgjb 60 2h   Woodlands, SG to JB: alert me at 60 min or less, watch 2 hours
@@ -36,11 +36,12 @@ Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. Th
 1. You send `/monitor woodlands sgjb 60 2h` to your Telegram bot.
 2. Every 15 minutes, around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
 3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid line for the checkpoint you chose: red for Woodlands, black for Tuas (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below. The dotted lines are last week and are ignored.
-4. You get a Telegram message when the time drops to your threshold.
+4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. When the time first drops to your threshold, that message is a GO alert instead.
 
 Rules, the same in both modes below:
 - **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next 15-minute check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
-- **One alert per drop.** You are told when the time first falls to your threshold or below, and again only if it rises above and falls back.
+- **An estimate every 15 minutes.** After each check, including the first one right after `/monitor`, you get one message, for example `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking. 3 min lower than the last check.` These arrive quietly, with no sound or buzz.
+- **A loud GO alert on the drop.** When the time first falls to your threshold or below you get `GO: …`, which makes a sound. While it stays at or below, you keep getting the quiet estimates. If it rises above and falls back, you get a new GO.
 - **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
 - **Every capture is archived** under `chart/<date>/`, either in this repo or, if you set it up, in a separate private repo (see "Keep captures private").
@@ -72,14 +73,15 @@ These are the choices the project was built around.
 | Command | `/monitor <checkpoint> <direction> <minutes> <duration>`, all four required. Checkpoint first, then direction |
 | Checkpoints | `woodlands` (red line) and `tuas` (black line) |
 | Directions | `sgjb` (SG to JB, top graph) and `jbsg` (JB to SG, bottom graph) |
-| Threshold | 20 to 100 minutes, the range the chart shows. The alert fires when the reading is at or below it, once per drop |
+| Threshold | 20 to 100 minutes, the range the chart shows. The GO alert fires when the reading is at or below it, once per drop |
+| Updates | An estimate after every 15-minute check, starting with the first. Routine estimates are sent quietly, the GO alert with sound. Silence means a problem, not "above your number" |
 | Duration | Chosen by the user each time: 15 minutes to 24 hours, counted from when the command was sent. No fixed daily window |
 | Check rate | One chart check per 15-minute slot, around the clock while monitoring. The chart changes every 15 minutes |
 | Timer | cron-job.org calls the GitHub API (mode A, the reference setup), every 15 minutes or every minute. The Cloudflare Worker (mode B) is the alternative and the only one with the full button menu |
 | Runner | `ubuntu-24.04`, pinned. `ubuntu-latest` moved to 26.04, which this Playwright version does not support |
 | Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived as `chart/<date>/<date>_<time>.png`. In the reference setup they go to a separate private repo, so the public repo shows no capture times or charts |
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
-| Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check |
+| Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check. While the chart cannot be read there is no estimate to send |
 | Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
 | Guide | `/start`, `/help` and `/pin` send the guide with a button keyboard. `/pin` pins it in the chat |
 | Holidays | Not used. Monitoring runs when you ask for it, on any day |
@@ -229,7 +231,7 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 - **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
 - **The bot says "Please send a checkpoint, a direction, a time and a duration".** All four parts are needed, in that order, and the duration needs a unit: `/monitor woodlands sgjb 60 2h`. A bare `2` is not accepted.
 - **My first `/monitor` was ignored (mode A):** the first run skips messages sent before it. Send the command again after that run finishes.
-- **No alerts:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
+- **No estimates arriving:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
 - **If a token is ever exposed** (pasted in a chat, issue or commit): revoke it straight away, with `/revoke` in @BotFather for the bot token or in GitHub settings for the GitHub token, then update the secret where it is stored.
 
 ## Maintenance
