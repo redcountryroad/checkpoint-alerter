@@ -7,11 +7,11 @@
   "last": {
     "at": "07:15",
     "chartTime": "07:00",
-    "minutes": 48
+    "minutes": 50
   },
   "offset": 626171110,
   "readWarned": false,
-  "slot": 2997355,
+  "slot": 2997356,
   "staleWarned": false,
   "threshold": 60,
   "until": 1798429887
