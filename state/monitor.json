@@ -4,13 +4,13 @@
   "checkpoint": "tuas",
   "direction": "sgjb",
   "last": {
-    "at": "21:30",
-    "chartTime": "21:15",
+    "at": "21:45",
+    "chartTime": "21:30",
     "minutes": 20
   },
   "offset": 626171092,
   "readWarned": false,
-  "slot": 1998198,
+  "slot": 1998199,
   "staleWarned": false,
   "threshold": 60,
   "until": 1798385383
