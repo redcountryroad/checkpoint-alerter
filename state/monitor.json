@@ -1,18 +1,4 @@
 {
-  "active": true,
-  "below": true,
-  "checkpoint": "woodlands",
-  "direction": "sgjb",
-  "every": 5,
-  "last": {
-    "at": "23:00",
-    "chartTime": "22:30",
-    "minutes": 34
-  },
-  "offset": 626171098,
-  "readWarned": false,
-  "slot": 5994611,
-  "staleWarned": false,
-  "threshold": 100,
-  "until": 1798384668
+  "active": false,
+  "offset": 626171099
 }
