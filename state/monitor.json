@@ -5,13 +5,13 @@
   "direction": "jbsg",
   "every": 5,
   "last": {
-    "at": "23:30",
+    "at": "23:45",
     "chartTime": "23:15",
     "minutes": 38
   },
   "offset": 626171109,
   "readWarned": false,
-  "slot": 5994619,
+  "slot": 5994620,
   "staleWarned": false,
   "threshold": 100,
   "until": 1798386547
