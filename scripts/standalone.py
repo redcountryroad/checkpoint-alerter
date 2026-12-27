@@ -32,20 +32,25 @@ MAX_DURATION = 24 * 60         # longest: 24 hours
 CHECKPOINTS = {"woodlands": "Woodlands", "tuas": "Tuas"}
 DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
 
+# Sent as Telegram HTML: a tap on <code> text copies it. < and > are written as &lt; and &gt;.
 GUIDE = (
-    "Checkpoint Alerter guide\n"
+    "<b>Checkpoint Alerter guide</b>\n"
     "\n"
-    "Send: /monitor <checkpoint> <direction> <minutes> <duration>\n"
-    "1. Checkpoint: woodlands or tuas\n"
+    "<b>Quick start:</b> tap one of the buttons below the message box. "
+    "Each one starts watching for 2 hours at 60 minutes or less.\n"
+    "\n"
+    "<b>Or type your own:</b>\n"
+    "<code>/monitor woodlands sgjb 60 2h</code>\n"
+    "<code>/monitor tuas jbsg 45 90m</code>\n"
+    "Tap a command above to copy it, then change the numbers.\n"
+    "\n"
+    "<b>The four parts</b>\n"
+    "1. Checkpoint: woodlands (red line) or tuas (black line)\n"
     "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)\n"
     "3. Minutes: 20 to 100. I alert you when the time is at or below this.\n"
     "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)\n"
     "\n"
-    "Examples:\n"
-    "/monitor woodlands sgjb 60 2h\n"
-    "/monitor tuas jbsg 45 90m\n"
-    "\n"
-    "Other commands:\n"
+    "<b>Other commands</b>\n"
     "/status - show what I am watching and the latest reading\n"
     "/stop - stop watching\n"
     "/help - show this guide\n"
@@ -55,6 +60,17 @@ GUIDE = (
     "Times are read from the chart image, so they are approximate."
 )
 HELP = GUIDE
+
+# One-tap buttons under the message box.
+KEYBOARD = {
+    "keyboard": [
+        ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
+        ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
+        ["/status", "/stop", "/help"],
+    ],
+    "resize_keyboard": True,
+    "is_persistent": True,
+}
 
 
 # ---------- helpers ----------
@@ -166,16 +182,32 @@ def send(text: str) -> None:
         print(e, file=sys.stderr)
 
 
-def send_and_pin(text: str) -> None:
-    """Send a message and pin it. In a group or channel the bot needs permission to pin."""
-    chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
+def send_guide(text: str = None) -> "int | None":
+    """Send the guide with the button keyboard. Returns the message id."""
     try:
-        message_id = telegram("sendMessage", {"chat_id": chat_id, "text": text})["message_id"]
+        r = telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text or GUIDE,
+                                     "parse_mode": "HTML", "reply_markup": KEYBOARD})
+        return r.get("message_id")
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return None
+
+
+def send_and_pin(text: str = None) -> None:
+    """Send the guide and pin it. In a group or channel the bot needs permission to pin."""
+    chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
+    message_id = send_guide(text)
+    try:
+        if message_id is None:
+            raise RuntimeError("no message to pin")
         telegram("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": True})
-    except (RuntimeError, KeyError, TypeError) as e:
+    except RuntimeError as e:
         print(e, file=sys.stderr)
         send("I could not pin the guide. Pin it yourself: press and hold the message above, then choose Pin. "
              "In a group or channel, make the bot an admin that can pin messages.")
+
+
+_real_send = send
 
 
 def describe(state: dict, now: dict) -> str:
@@ -194,7 +226,7 @@ def describe(state: dict, now: dict) -> str:
 
 # ---------- Telegram commands ----------
 
-def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None, pin=None) -> None:
+def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None, pin=None, guide=None) -> None:
     if cmd == "monitor":
         parsed = parse_monitor(arg)
         if parsed is None:
@@ -219,14 +251,16 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
         send(describe(state, now))
     elif cmd == "pin":
         (pin or send_and_pin)(GUIDE)
-    else:
-        send(HELP)
+    else:  # /start, /help and anything else
+        (guide or send)(HELP)
 
 
-def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=None) -> bool:
+def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=None, guide=None) -> bool:
     """Read new Telegram messages and return True if a chart check is due."""
     now = now or now_sgt()
     owner = owner if owner is not None else os.environ["TELEGRAM_CHAT_ID"]
+    if guide is None and send is _real_send:
+        guide = send_guide  # the guide goes out as HTML with the button keyboard
     state = load_state()
     offset = state.pop("offset", None)
 
@@ -251,9 +285,9 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=N
                 continue  # ignore everyone except the owner
             parsed = parse_command(msg["text"])
             if parsed:
-                handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin)
+                handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin, guide=guide)
             else:
-                send(HELP)
+                (guide or send)(HELP)
 
     due = False
     if state.get("active"):

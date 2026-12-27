@@ -20,6 +20,8 @@ Format: `/monitor <checkpoint> <direction> <minutes> <duration>`. All four are r
 | Minutes | 20 to 100, the range the chart shows |
 | Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
 
+**One-tap buttons:** send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. Four buttons start a 2-hour watch at 60 minutes or less for each checkpoint and direction, and three more run `/status`, `/stop` and `/help`. In the guide, tap a sample command to copy it, then change the numbers. For other thresholds or durations, type the command. The buttons send ordinary commands, so they work in both modes and are answered at the same speed as typed ones.
+
 **Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
 Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page at most once every 15 minutes, and only while someone is monitoring.

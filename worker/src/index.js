@@ -103,20 +103,24 @@ export function parseMonitor(arg) {
     : { checkpoint, direction, threshold, duration };
 }
 
+// Sent as Telegram HTML: a tap on <code> text copies it. < and > are written as &lt; and &gt;.
 const GUIDE = [
-  "Checkpoint Alerter guide",
+  "<b>Checkpoint Alerter guide</b>",
   "",
-  "Send: /monitor <checkpoint> <direction> <minutes> <duration>",
-  "1. Checkpoint: woodlands or tuas",
+  "<b>Quick start:</b> tap one of the buttons below the message box. Each one starts watching for 2 hours at 60 minutes or less.",
+  "",
+  "<b>Or type your own:</b>",
+  "<code>/monitor woodlands sgjb 60 2h</code>",
+  "<code>/monitor tuas jbsg 45 90m</code>",
+  "Tap a command above to copy it, then change the numbers.",
+  "",
+  "<b>The four parts</b>",
+  "1. Checkpoint: woodlands (red line) or tuas (black line)",
   "2. Direction: sgjb (SG to JB) or jbsg (JB to SG)",
   "3. Minutes: 20 to 100. I alert you when the time is at or below this.",
   "4. Duration: how long to watch, like 90m, 2h or 1h30m (15 minutes to 24 hours)",
   "",
-  "Examples:",
-  "/monitor woodlands sgjb 60 2h",
-  "/monitor tuas jbsg 45 90m",
-  "",
-  "Other commands:",
+  "<b>Other commands</b>",
   "/status - show what I am watching and the latest reading",
   "/stop - stop watching",
   "/help - show this guide",
@@ -125,7 +129,17 @@ const GUIDE = [
   "I check every 15 minutes and alert once each time the time drops to your number. " +
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
-const HELP = GUIDE;
+
+// One-tap buttons under the message box.
+const KEYBOARD = {
+  keyboard: [
+    ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
+    ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
+    ["/status", "/stop", "/help"],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
 
 async function loadState(env) {
   const raw = await env.STATE.get(STATE_KEY);
@@ -161,9 +175,14 @@ async function send(env, text) {
   return telegram(env, "sendMessage", { text });
 }
 
-// Send a message and pin it. In a group or channel the bot needs permission to pin.
+// The guide, as HTML with the button keyboard. Returns the message id.
+async function sendGuide(env) {
+  return telegram(env, "sendMessage", { text: GUIDE, parse_mode: "HTML", reply_markup: KEYBOARD });
+}
+
+// Send the guide and pin it. In a group or channel the bot needs permission to pin.
 async function sendAndPin(env, text) {
-  const id = await send(env, text);
+  const id = await sendGuide(env);
   const pinned = typeof id === "number" &&
     (await telegram(env, "pinChatMessage", { message_id: id, disable_notification: true }));
   if (!pinned) {
@@ -242,8 +261,8 @@ async function handleCommand(env, ctx, cmd, arg, sentAt) {
     return send(env, state.active ? "Monitoring stopped." : "Monitoring was not on.");
   }
   if (cmd === "status") return send(env, describeState(state, now));
-  if (cmd === "pin") return sendAndPin(env, GUIDE);
-  return send(env, HELP); // /start, /help and anything else
+  if (cmd === "pin") return sendAndPin(env);
+  return sendGuide(env); // /start, /help and anything else
 }
 
 async function handleTelegram(request, env, ctx) {
@@ -263,7 +282,7 @@ async function handleTelegram(request, env, ctx) {
   }
   const parsed = parseCommand(msg.text);
   if (parsed) await handleCommand(env, ctx, parsed.cmd, parsed.arg, msg.date);
-  else await send(env, HELP);
+  else await sendGuide(env);
   return new Response("ok");
 }
 
