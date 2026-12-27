@@ -1,18 +1,4 @@
 {
-  "active": true,
-  "below": true,
-  "checkpoint": "tuas",
-  "direction": "sgjb",
-  "every": 5,
-  "last": {
-    "at": "23:00",
-    "chartTime": "22:30",
-    "minutes": 20
-  },
-  "offset": 626171101,
-  "readWarned": false,
-  "slot": 5994613,
-  "staleWarned": false,
-  "threshold": 100,
-  "until": 1798385680
+  "active": false,
+  "offset": 626171102
 }
