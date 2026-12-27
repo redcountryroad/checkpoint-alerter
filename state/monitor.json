@@ -1,4 +1,11 @@
 {
-  "active": false,
-  "offset": 626171090
+  "active": true,
+  "below": null,
+  "checkpoint": "woodlands",
+  "direction": "sgjb",
+  "offset": 626171091,
+  "readWarned": true,
+  "slot": 1998195,
+  "threshold": 60,
+  "until": 1798382754
 }
