@@ -1,6 +1,6 @@
 # Checkpoint alerter
 
-Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you after every check, every 15 minutes unless you pick another interval from 5 to 60 minutes: a GO alert, with sound, whenever the time is at or below your number, and a quiet estimate when it is above.
+Tell a Telegram bot which checkpoint and direction to watch, the travel time you want, and how long to watch. It messages you after every check, every 15 minutes unless you pick another interval from 5 to 60 minutes: a 🟢 GO alert, with sound, whenever the time is at or below your number, and a quiet estimate when it is above.
 
 ```
 /monitor woodlands sgjb 60 2h   Woodlands, SG to JB: alert me at 60 min or less, watch 2 hours
@@ -40,21 +40,21 @@ It sends the command to the bot as one message, so there is only one wait for th
 
 **Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
-Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page at most once every 15 minutes, and only while someone is monitoring.
+Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page only while someone is monitoring, and at most once per update interval (15 minutes unless the user picks a shorter one, never under 5).
 
 ## How it works
 
 1. You send `/monitor woodlands sgjb 60 2h` to your Telegram bot.
 2. Every minute (or every 5 or 15 minutes, see the setup below), around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
 3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid line for the checkpoint you chose: red for Woodlands, black for Tuas (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below. The dotted lines are last week and are ignored.
-4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. Whenever the time is at or below your threshold, that message is a GO alert.
+4. After every check you get a Telegram message with the current estimate, starting with the first check right after your command. Whenever the time is at or below your threshold, that message is a 🟢 GO alert. Captures are saved to `chart/<date>/`, in a private archive repo if you set one up.
 
 Rules, the same in both modes below:
 - **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
 - **GO whenever the condition is met.** After every check where the time is at or below your threshold you get `🟢 GO: Woodlands SG to JB is about 55 min (chart time ~14:30), at or below your 60 min. 3 min lower than the last check.` It makes a sound, on every check, not only the first.
 - **A quiet estimate otherwise.** After every check where the time is above your threshold you get `Woodlands SG to JB: about 72 min (chart time ~14:15). Above your 60 min, so I will keep checking.` It arrives without a sound or buzz. The first check, right after `/monitor`, follows the same rules.
 - **One session at a time.** A new `/monitor` replaces the old one.
-- **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
+- **Out-of-date or unreadable charts** produce one warning, not one every check.
 - **Every capture is archived** under `chart/<date>/`, either in this repo or, if you set it up, in a separate private repo (see "Keep captures private").
 - Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Late at night the chart can be nearly empty, so you may get a "could not read" or "out of date" message then.
 
@@ -81,7 +81,7 @@ These are the choices the project was built around.
 | Topic | Decision |
 |---|---|
 | Repository | Public, so GitHub Actions minutes are unlimited. No secrets, tokens, chat IDs or personal details are stored in it. Commits use a GitHub `noreply` address |
-| Command | `/monitor <checkpoint> <direction> <minutes> <duration>`, all four required. Checkpoint first, then direction |
+| Command | `/monitor <checkpoint> <direction> <minutes> <duration> [every]`. The first four are required, with the checkpoint first and then the direction. `every` is optional (5m to 60m, default 15m) |
 | Checkpoints | `woodlands` (red line) and `tuas` (black line) |
 | Directions | `sgjb` (SG to JB, top graph) and `jbsg` (JB to SG, bottom graph) |
 | Threshold | 20 to 100 minutes, the range the chart shows. A GO is sent on every check where the reading is at or below it |
@@ -94,8 +94,9 @@ These are the choices the project was built around.
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
 | Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check. While the chart cannot be read there is no estimate to send |
 | Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
-| Guide | `/start`, `/help` and `/pin` send the guide with a button keyboard. `/pin` pins it in the chat |
-| Constructor | A Telegram mini app ("Build a watch", `docs/index.html` on GitHub Pages) builds the command from taps and typed values, and sends it as one message. Works in both modes. Private chats only |
+| Guide | A short guide (about 650 characters): the Build a watch button, two example commands, the five parts and the other commands. `/start`, `/help` and `/pin` send it with a button keyboard. `/pin` pins it in the chat |
+| Messages | `🟢 GO: …` with sound at or below the threshold, every check. A quiet estimate above it. "Monitoring started" and "Monitoring ended" bracket a session. The keyboard switches between the start buttons and `/status` `/stop` |
+| Constructor | A Telegram mini app ("Build a watch", `docs/index.html` on GitHub Pages) builds the command from taps and typed values (minutes 20 to 100, duration 15m to 24h, interval 5m to 60m) and sends it as one message. Works in both modes. Private chats only. Mode B also has a tap-by-tap menu |
 | Holidays | Not used. Monitoring runs when you ask for it, on any day |
 
 **Accuracy.** Readings come from the chart image, so they are approximate, usually within a few minutes. For **Woodlands SG to JB**, the black Tuas dot can sit on top of the red end point, which can make that one read a few minutes high. This is noticeable only if your threshold is close to the current time.
@@ -161,7 +162,10 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 
 **Match the job to the intervals you offer.** The job decides how often the bot can act, so it must run at least as often as the shortest interval a user can pick. For 5-minute updates, run the job every minute (`* * * * *`, recommended) or every 5 minutes (`*/5 * * * *`). If the job runs every 15 minutes, a 5-minute or 10-minute choice still only gets a check every 15. Running every minute also makes the bot answer your commands within about a minute. The chart is checked only when the chosen interval is due, so captures are not affected. It does use 1,440 short runs a day, free in a public repo but not in a private one.
 
-### A4. Use it
+### A4. Turn on the Build a watch form (optional)
+In the repo: **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `docs` → Save**. After a minute the form is live at `https://<owner>.github.io/<repo>/`, and the bot's **Build a watch** button opens it. Nothing else to configure: the bot builds the address from the repository name. Send `/start` once so the button appears.
+
+### A5. Use it
 Send `/monitor woodlands sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply (about a minute if you set the job to run every minute). When monitoring is off, each run takes a few seconds and does not install or open a browser.
 
 The first run after setup ignores any messages already waiting for the bot (to avoid obeying old commands), so send your first `/monitor` after that run. The duration counts from when you sent the message, not from when the workflow reads it.
@@ -210,7 +214,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 Do **not** add `TELEGRAM_BOT_TOKEN` to GitHub in this mode: the Worker sends all messages.
 
 ### B4. Test
-Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Also tap `/monitor` on its own and walk through the buttons (checkpoint, direction, minutes, duration). Try `/monitor tuas jbsg 100 15m` too, and `/pin`.
+Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a 🟢 GO message, because every reading is at or below 100. Then `/status` and `/stop`. Also tap `/monitor` on its own and walk through the buttons (checkpoint, direction, minutes, duration, update interval), and try **Build a watch** if you turned on Pages. Try `/monitor tuas jbsg 100 15m 5m` too, and `/pin`.
 
 ## Files
 
@@ -229,7 +233,7 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 | `chart/` | Archived captures (here, or in the private archive repo if configured) |
 
 ## Security notes
-- **The mini app page is public** (GitHub Pages) but holds no secrets, makes no network calls of its own, and only builds a command that you then send to your own bot.
+- **The mini app page is public** (GitHub Pages) but holds no secrets. It loads only Telegram's own script, stores nothing, and only builds a command that you then send to your own bot. The bot accepts nothing but a `/monitor` command from it, runs the same checks as for typed text, and ignores other chats.
 - **Secrets** (including the optional `ARCHIVE_TOKEN` and `ARCHIVE_REPO`) live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
 - Only messages from **your chat ID** are obeyed. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.
@@ -243,9 +247,12 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 - **cron-job.org shows 401 or 403:** the GitHub token is wrong, expired, or lacks **Actions: Read and write** on this repository.
 - **cron-job.org shows 404:** check `<owner>/<repo>` in the URL and that the workflow file is `capture-checkpoint.yml` on the `main` branch.
 - **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
-- **The bot says "Please send a checkpoint, a direction, a time and a duration".** All four parts are needed, in that order, and the duration needs a unit: `/monitor woodlands sgjb 60 2h`. A bare `2` is not accepted.
+- **The bot says "Please send a checkpoint, a direction, a time and a duration".** The first four parts are needed, in that order, and the duration needs a unit: `/monitor woodlands sgjb 60 2h`. A bare `2` is not accepted. The optional last part is 5m to 60m and cannot be longer than the duration.
+- **No Build a watch button:** send `/start` once so the bot refreshes your keyboard. The button appears only in a one-to-one chat with the bot, and only if the bot can work out the form's address (it uses the repo name, or `WEBAPP_URL`).
+- **Build a watch opens a "404" page:** turn on GitHub Pages (step A4) and wait a minute.
+- **Start watching does nothing:** the form only sends when opened from the Build a watch button inside Telegram. In a normal browser it shows the command with a Copy button instead.
 - **My first `/monitor` was ignored (mode A):** the first run skips messages sent before it. Send the command again after that run finishes.
-- **No estimates arriving:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
+- **No estimates arriving:** check that cron-job.org runs at least as often as the interval you chose (every minute is safest), send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
 - **If a token is ever exposed** (pasted in a chat, issue or commit): revoke it straight away, with `/revoke` in @BotFather for the bot token or in GitHub settings for the GitHub token, then update the secret where it is stored.
 
 ## Maintenance
