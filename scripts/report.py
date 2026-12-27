@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a captured chart and report the result to the Cloudflare Worker.
+"""Read a captured chart (both directions) and report it to the Cloudflare Worker.
 
   python3 scripts/report.py chart/2026-12-27/2026-12-27_1205.png
 
@@ -45,12 +45,17 @@ def main() -> None:
         post({"ok": False, "error": "the capture step failed"})
         return
     try:
-        minutes, hours = chart_reader.read_chart(path)
+        readings, errors = chart_reader.read_all(path)
     except (ValueError, OSError) as e:
         post({"ok": False, "error": str(e)[:200]})
         return
-    print(f"Read {minutes} min at chart hour {hours:.2f}")
-    post({"ok": True, "minutes": minutes, "chart_hours": round(hours, 3)})
+    # Send both directions; the Worker uses the one the user is monitoring.
+    payload = {"ok": True,
+               "readings": {k: {"minutes": m, "chart_hours": round(h, 3)} for k, (m, h) in readings.items()},
+               "errors": {k: v[:200] for k, v in errors.items()}}
+    for key, (minutes, hours) in readings.items():
+        print(f"Read {key}: {minutes} min at chart hour {hours:.2f}")
+    post(payload)
 
 
 if __name__ == "__main__":

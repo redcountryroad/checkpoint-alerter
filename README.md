@@ -1,31 +1,38 @@
 # Checkpoint alerter
 
-Tell a Telegram bot when you want to watch the Woodlands checkpoint, and it messages you when the **SG to JB** travel time at Woodlands drops to a threshold you choose.
+Tell a Telegram bot which direction to watch, the travel time you want, and how long to watch. It messages you when the Woodlands time for that direction drops to your number.
 
 ```
-/monitor 60         watch until 17:45; alert me when it is 60 min or less
-/monitor 60 2h      same, but stop after 2 hours
-/monitor 45 90m     alert at 45 min or less, stop after 90 minutes
-/status             show the setting and the latest reading
-/stop               stop watching
+/monitor sgjb 60 2h     SG to JB: alert me at 60 min or less, watch for 2 hours
+/monitor jbsg 45 90m    JB to SG: alert me at 45 min or less, watch for 90 minutes
+/status                 show the setting and the latest reading
+/stop                   stop watching
 ```
+
+Format: `/monitor <direction> <minutes> <duration>`. All three are required.
+
+| Part | Allowed |
+|---|---|
+| Direction | `sgjb` (SG to JB) or `jbsg` (JB to SG). `sg-jb` and `jb-sg` also work |
+| Minutes | 20 to 100, the range the chart shows |
+| Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
 
 Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page at most once every 15 minutes, and only while someone is monitoring.
 
 ## How it works
 
-1. You send `/monitor 60` (or `/monitor 60 2h`) to your Telegram bot.
-2. Every 15 minutes (08:00–17:45 Singapore time) something starts the GitHub workflow in this repo.
-3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid red Woodlands SG to JB line (`scripts/chart_reader.py`).
+1. You send `/monitor sgjb 60 2h` to your Telegram bot.
+2. Every 15 minutes, around the clock, something starts the GitHub workflow in this repo. When you are not monitoring, a run takes a few seconds and does nothing else.
+3. While monitoring is on, the workflow opens checkpoint.sg with headless Chromium, screenshots **today's** panel into `chart/YYYY-MM-DD/YYYY-MM-DD_HHMM.png`, and reads the solid red Woodlands line from the graph you chose (`scripts/chart_reader.py`). The chart has two graphs: SG to JB on top and JB to SG below.
 4. You get a Telegram message when the time drops to your threshold.
 
 Rules, the same in both modes below:
+- **You set the length.** The duration counts from the moment you send the command. When it is up, monitoring ends by itself at the next 15-minute check and the bot tells you. There is no fixed daily window. Send `/monitor` again to start a new session.
 - **One alert per drop.** You are told when the time first falls to your threshold or below, and again only if it rises above and falls back.
-- **You choose the threshold and, optionally, how long to watch.** The threshold is 20 to 100 minutes. The duration is written `90m`, `2h` or `1h30m`, from 15 minutes to 10 hours, and counts from when you send the command (or from 08:00 if you send it earlier). `for` is optional: `/monitor 60 for 2h`. Without a duration it runs until 17:45.
-- **Monitoring ends itself** at the end of the duration, rounded up to the next 15-minute check, or at 17:45 SGT, whichever is first. Send `/monitor` again to start a new session. If you send it after 17:45, it starts at 08:00 the next day.
+- **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every 15 minutes.
 - **Every capture is archived** under `chart/`.
-- Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Thresholds from 20 to 100 are accepted, the range the chart shows.
+- Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Late at night the chart can be nearly empty, so you may get a "could not read" or "out of date" message then.
 
 ## Choose a mode
 
@@ -36,7 +43,7 @@ Who starts the workflow every 15 minutes, and where the state lives, is the only
 | Timer | [cron-job.org](https://cron-job.org) calls the GitHub API | The Worker's own free cron trigger |
 | Telegram commands | Read by the workflow every 15 min, so up to 15 min delay | Answered instantly by the Worker |
 | State | `state/monitor.json` in this repo (visible if the repo is public) | Cloudflare KV, private |
-| Runs while idle | About 40 short runs a day, free in a public repo | None |
+| Runs while idle | About 96 short runs a day, free in a public repo | None |
 | Accounts needed | GitHub, Telegram, cron-job.org | GitHub, Telegram, Cloudflare |
 
 Use **one** mode per bot. Both read Telegram updates, so they cannot run together on the same bot. Pick A for the least setup, or B for instant replies and no idle runs.
@@ -76,7 +83,7 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 1. In cron-job.org **Settings**, set the timezone to `Asia/Singapore`.
 2. **Create cronjob**:
    - **URL:** `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture-checkpoint.yml/dispatches`
-   - **Schedule → User-defined:** every day of the month, every month, **all days of the week**, hours **8–17**, minutes **0, 15, 30, 45**. The last run each day is 17:45.
+   - **Schedule → User-defined:** every day of the month, every month, **all days of the week**, **every hour**, minutes **0, 15, 30, 45**
    - **Advanced → Request method:** `POST`
    - **Headers:**
      - `Authorization: Bearer <your GitHub token from step 2>`
@@ -88,9 +95,9 @@ curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook"
 3. Use **Test run**. HTTP **204** means success, and a run appears in the repo's **Actions** tab.
 
 ### A4. Use it
-Send `/monitor 60`. The workflow answers on its next run, so allow up to 15 minutes for the first reply. When monitoring is off, each run takes a few seconds and does not install or open a browser.
+Send `/monitor sgjb 60 2h`. The workflow answers on its next run, so allow up to 15 minutes for the first reply. When monitoring is off, each run takes a few seconds and does not install or open a browser.
 
-The first run after setup ignores any messages already waiting for the bot (to avoid obeying old commands), so send your first `/monitor` after that run.
+The first run after setup ignores any messages already waiting for the bot (to avoid obeying old commands), so send your first `/monitor` after that run. The duration counts from when you sent the message, not from when the workflow reads it.
 
 ## Mode B: Cloudflare Worker
 
@@ -135,7 +142,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 Do **not** add `TELEGRAM_BOT_TOKEN` to GitHub in this mode: the Worker sends all messages.
 
 ### B4. Test
-Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`.
+Send `/monitor sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Try `/monitor jbsg 100 15m` too.
 
 ## Files
 
@@ -143,12 +150,12 @@ Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring star
 |---|---|
 | `.github/workflows/capture-checkpoint.yml` | The workflow. Started from outside, no schedule inside |
 | `scripts/capture_traffic.py` | Playwright capture of today's panel |
-| `scripts/chart_reader.py` | Reads minutes and chart time from the image |
+| `scripts/chart_reader.py` | Reads minutes and chart time for both directions from the image |
 | `scripts/standalone.py` | Mode A: Telegram commands, state and alert rules |
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
-| `state/monitor.json` | Mode A only: on/off, threshold, end time, last reading |
+| `state/monitor.json` | Mode A only: on/off, direction, threshold, end time, last reading |
 | `chart/` | Archived captures |
 
 ## Security notes
@@ -165,6 +172,7 @@ Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring star
 - **cron-job.org shows 401 or 403:** the GitHub token is wrong, expired, or lacks **Actions: Read and write** on this repository.
 - **cron-job.org shows 404:** check `<owner>/<repo>` in the URL and that the workflow file is `capture-checkpoint.yml` on the `main` branch.
 - **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
+- **The bot says "Please send a direction, a time and a duration".** All three parts are needed, in that order, and the duration needs a unit: `/monitor sgjb 60 2h`. A bare `2` is not accepted.
 - **My first `/monitor` was ignored (mode A):** the first run skips messages sent before it. Send the command again after that run finishes.
 - **No alerts:** send `/status` to see the latest reading, and open the run in the **Actions** tab to read its log. Logs never print tokens.
 - **If a token is ever exposed** (pasted in a chat, issue or commit): revoke it straight away, with `/revoke` in @BotFather for the bot token or in GitHub settings for the GitHub token, then update the secret where it is stored.
@@ -174,4 +182,4 @@ Send `/monitor 100` between 08:00 and 17:45 SGT. You should get "Monitoring star
 - **If the site changes its layout:** the capture finds today's panel with the selectors `DAY_WRAPPER` and `DAY_HEADER` at the top of `scripts/capture_traffic.py`. Open <https://www.checkpoint.sg/week/>, right-click the panel, choose **Inspect**, and adjust them. Test the reader on any saved image with `python3 scripts/chart_reader.py chart/<date>/<file>.png`.
 - **If the reader cannot read the chart** (colours or axes changed), you will get a "Could not read the chart" message.
 - **Run a capture by hand:** Actions tab → **Capture checkpoint.sg traffic** → **Run workflow**.
-- **Cost:** GitHub Actions minutes are free and unlimited for public repositories. Private repositories get a monthly allowance, and mode A would use most of it, so prefer mode B there. Cloudflare Workers and KV are free at this volume.
+- **Cost:** GitHub Actions minutes are free and unlimited for public repositories. Private repositories get a monthly allowance, and mode A (which runs all day) would use most of it, so prefer mode B there. Cloudflare Workers and KV are free at this volume.

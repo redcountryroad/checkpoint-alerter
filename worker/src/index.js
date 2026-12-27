@@ -1,8 +1,8 @@
 // Cloudflare Worker: Telegram commands + scheduler + alert logic.
 //
-//   Telegram  --/monitor 60-->  POST /telegram   (webhook, secret-token checked)
-//   Cron (every 15 min, 08:00-17:45 SGT) --> starts the GitHub capture workflow
-//   GitHub workflow --> POST /report {minutes, chart_hours}  (shared secret)
+//   Telegram  --/monitor sgjb 60 2h-->  POST /telegram   (webhook, secret-token checked)
+//   Cron (every 15 min) --> starts the GitHub capture workflow, only while monitoring
+//   GitHub workflow --> POST /report {readings}  (shared secret)
 //                   --> Worker messages Telegram when the time drops to the threshold
 //
 // Secrets (set with `wrangler secret put`, never in code):
@@ -10,14 +10,13 @@
 //   GITHUB_TOKEN, GITHUB_REPO ("owner/name")
 // KV binding: STATE
 
-const WINDOW_START = 8 * 60;          // 08:00 SGT, in minutes
-const WINDOW_END = 17 * 60 + 45;      // 17:45 SGT
 const MIN_THRESHOLD = 20;             // the chart axis starts at 20
 const MAX_THRESHOLD = 100;            // ... and tops out at 100+
 const MIN_DURATION = 15;              // shortest monitoring time, in minutes
-const MAX_DURATION = 600;             // longest (the window is 9h45m anyway)
+const MAX_DURATION = 24 * 60;         // longest: 24 hours
 const STATE_KEY = "state";
 const WORKFLOW_FILE = "capture-checkpoint.yml";
+const DIRECTIONS = { sgjb: "SG to JB", jbsg: "JB to SG" };
 
 // ---------- helpers ----------
 
@@ -29,18 +28,21 @@ export function sgtNow(d = new Date()) {
     minutes,
     hours: minutes / 60,
     label: clock(minutes / 60),
+    epoch: Math.floor(d.getTime() / 1000),
   };
-}
-
-export function tomorrow(dateStr) {
-  const d = new Date(dateStr + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
 }
 
 export function clock(hours) {
   const total = (Math.round(hours * 4) * 15) % (24 * 60); // nearest 15 min
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+// The end time in Singapore time, with the date when it is not today.
+export function untilLabel(until, now) {
+  const t = new Date(until * 1000 + 8 * 3600 * 1000); // shift to UTC+8, read as UTC
+  const hhmm = `${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")}`;
+  if (t.toISOString().slice(0, 10) === now.date) return hhmm;
+  return `${hhmm} on ${t.toUTCString().slice(0, 11).replace(",", "").trim()}`;
 }
 
 export function safeEqual(a, b) {
@@ -63,36 +65,37 @@ export function parseThreshold(arg) {
   return n >= MIN_THRESHOLD && n <= MAX_THRESHOLD ? n : null;
 }
 
+// "sgjb", "SG-JB", "sg2jb" -> "sgjb"; "jbsg" likewise; anything else -> null.
+export function parseDirection(text) {
+  const t = String(text).toLowerCase().replace(/[-_]/g, "").replace(/2/g, "to").replace(/to/g, "");
+  return t in DIRECTIONS ? t : null;
+}
+
 // "90m", "2h", "1h30m" -> minutes, or null if invalid or out of range.
 export function parseDuration(text) {
-  const m = /^(?:(\d{1,2})h)?(?:(\d{1,3})m)?$/.exec(String(text).toLowerCase());
+  const m = /^(?:(\d{1,2})h)?(?:(\d{1,4})m)?$/.exec(String(text).toLowerCase());
   if (!m || (!m[1] && !m[2])) return null;
   const total = Number(m[1] || 0) * 60 + Number(m[2] || 0);
   return total >= MIN_DURATION && total <= MAX_DURATION ? total : null;
 }
 
-// "60", "60 2h" or "60 for 90m" -> { threshold, duration } (duration null = until 17:45), or null.
+// "sgjb 60 2h" or "jbsg 45 for 90m" -> { direction, threshold, duration }, or null.
 export function parseMonitor(arg) {
   let parts = String(arg).toLowerCase().split(/\s+/).filter(Boolean);
-  if (parts.length === 3 && parts[1] === "for") parts = [parts[0], parts[2]];
-  if (parts.length < 1 || parts.length > 2) return null;
-  const threshold = parseThreshold(parts[0]);
-  if (threshold === null) return null;
-  if (parts.length === 1) return { threshold, duration: null };
-  const duration = parseDuration(parts[1]);
-  return duration === null ? null : { threshold, duration };
-}
-
-// The last check slot, in minutes after midnight: a 15-minute slot, never after 17:45.
-export function endMinute(start, duration) {
-  if (duration === null) return WINDOW_END;
-  return Math.min(Math.ceil((start + duration) / 15) * 15, WINDOW_END);
+  if (parts.length === 4 && parts[2] === "for") parts = [parts[0], parts[1], parts[3]];
+  if (parts.length !== 3) return null;
+  const direction = parseDirection(parts[0]);
+  const threshold = parseThreshold(parts[1]);
+  const duration = parseDuration(parts[2]);
+  return direction === null || threshold === null || duration === null ? null : { direction, threshold, duration };
 }
 
 const HELP =
   "Commands:\n" +
-  "/monitor <minutes> [duration] - tell me when Woodlands SG to JB is at or below that time. " +
-  "Duration is optional: 90m, 2h or 1h30m (default: until 17:45). Examples: /monitor 60, /monitor 60 2h\n" +
+  "/monitor <direction> <minutes> <duration> - tell me when Woodlands is at or below that time.\n" +
+  "Direction: sgjb (SG to JB) or jbsg (JB to SG). Minutes: 20 to 100. " +
+  "Duration: how long to watch, e.g. 90m, 2h or 1h30m (15 minutes to 24 hours).\n" +
+  "Examples: /monitor sgjb 60 2h, /monitor jbsg 45 90m\n" +
   "/stop - stop monitoring\n" +
   "/status - show the current setting and latest reading";
 
@@ -142,21 +145,19 @@ async function dispatchWorkflow(env) {
   }
 }
 
-// Start a check, and tell the user once per day if GitHub refuses.
+// Start a check, and tell the user once per session if GitHub refuses.
 async function runCheck(env, state) {
   const err = await dispatchWorkflow(env);
-  if (err && state.dispatchWarnedOn !== state.date) {
-    state.dispatchWarnedOn = state.date;
+  if (err && !state.dispatchWarned) {
+    state.dispatchWarned = true;
     await saveState(env, state);
     await send(env, `Could not start the chart check (GitHub error: ${err}). The GitHub token may have expired.`);
   }
 }
 
 function describeState(state, now) {
-  if (!state.active) return "Not monitoring. Send /monitor <minutes> to start.";
-  const when = state.date === now.date ? "today" : `from ${state.date} 08:00`;
-  const until = clock((state.until ?? WINDOW_END) / 60);
-  let text = `Monitoring ${when}: alert when Woodlands SG to JB is at or below ${state.threshold} min (checks every 15 min, 08:00-${until} SGT).`;
+  if (!state.active) return "Not monitoring. Send /monitor <direction> <minutes> <duration> to start, e.g. /monitor sgjb 60 2h";
+  let text = `Monitoring Woodlands ${DIRECTIONS[state.direction]}: alert when it is at or below ${state.threshold} min. Checking every 15 min until ${untilLabel(state.until, now)} SGT.`;
   if (state.last) {
     const v = state.last.minutes >= 100 ? "100+" : state.last.minutes;
     text += `\nLatest: about ${v} min (chart time ~${state.last.chartTime}).`;
@@ -168,30 +169,22 @@ function describeState(state, now) {
 
 // ---------- Telegram commands ----------
 
-async function handleCommand(env, ctx, cmd, arg) {
+async function handleCommand(env, ctx, cmd, arg, sentAt) {
   const now = sgtNow();
   const state = await loadState(env);
 
   if (cmd === "monitor") {
     const parsed = parseMonitor(arg);
     if (parsed === null) {
-      return send(env, `Please give a threshold from ${MIN_THRESHOLD} to ${MAX_THRESHOLD} minutes, and optionally how long to watch (${MIN_DURATION}m to 10h), e.g. /monitor 60 or /monitor 60 2h`);
+      return send(env, "Please send a direction, a time and a duration, for example /monitor sgjb 60 2h\n" +
+        "Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).");
     }
-    const { threshold, duration } = parsed;
-    const date = now.minutes > WINDOW_END ? tomorrow(now.date) : now.date;
-    const start = date === now.date ? Math.max(now.minutes, WINDOW_START) : WINDOW_START;
-    const until = endMinute(start, duration);
-    const end = clock(until / 60);
-    const next = { active: true, threshold, date, until, below: null };
+    const { direction, threshold, duration } = parsed;
+    const until = (sentAt || now.epoch) + duration * 60; // counted from when you sent it
+    const next = { active: true, direction, threshold, until, below: null };
     await saveState(env, next);
-    if (date === now.date && now.minutes >= WINDOW_START) {
-      await send(env, `Monitoring started: I will alert you when Woodlands SG to JB is at or below ${threshold} min. Checking now, then every 15 min until ${end}.`);
-      ctx.waitUntil(runCheck(env, next));
-    } else if (date === now.date) {
-      await send(env, `Monitoring set for today at or below ${threshold} min. Checks start at 08:00 and run until ${end}.`);
-    } else {
-      await send(env, `It is past 17:45, so monitoring at or below ${threshold} min starts tomorrow at 08:00 and runs until ${end}.`);
-    }
+    await send(env, `Monitoring started: I will alert you when Woodlands ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`);
+    ctx.waitUntil(runCheck(env, next));
     return;
   }
   if (cmd === "stop") {
@@ -218,33 +211,37 @@ async function handleTelegram(request, env, ctx) {
     return new Response("ok");
   }
   const parsed = parseCommand(msg.text);
-  if (parsed) await handleCommand(env, ctx, parsed.cmd, parsed.arg);
+  if (parsed) await handleCommand(env, ctx, parsed.cmd, parsed.arg, msg.date);
   else await send(env, HELP);
   return new Response("ok");
 }
 
 // ---------- GitHub workflow report ----------
 
+// report = { ok, readings: { sgjb: {minutes, chart_hours}, jbsg: {...} }, errors: { jbsg: "..." }, error }
 export async function applyReport(env, report, nowOverride) {
   const now = nowOverride || sgtNow();
   const state = await loadState(env);
-  if (!state.active || state.date !== now.date) return "ignored";
+  if (!state.active) return "ignored";
+  const label = DIRECTIONS[state.direction];
 
-  if (!report.ok) {
+  const reading = report.ok ? report.readings?.[state.direction] : null;
+  if (!reading) {
+    const why = !report.ok ? report.error : report.errors?.[state.direction];
     if (!state.readWarned) {
       state.readWarned = true;
       await saveState(env, state);
-      await send(env, `Could not read the chart: ${String(report.error || "unknown error").slice(0, 200)}`);
+      await send(env, `Could not read the chart: ${String(why || "unknown error").slice(0, 200)}`);
     }
     return "error";
   }
-  const minutes = Number(report.minutes);
-  const hours = Number(report.chart_hours);
+  const minutes = Number(reading.minutes);
+  const hours = Number(reading.chart_hours);
   if (!Number.isFinite(minutes) || !Number.isFinite(hours)) return "bad report";
   state.readWarned = false;
 
   // A chart time more than 45 min old, or 20 min ahead, means the page is not current.
-  const age = now.hours - hours;
+  const age = ((now.hours - hours + 12) % 24 + 24) % 24 - 12; // wraps around midnight
   if (age < -0.34 || age > 0.75) {
     if (!state.staleWarned) {
       state.staleWarned = true;
@@ -262,7 +259,7 @@ export async function applyReport(env, report, nowOverride) {
   await saveState(env, state);
   if (shouldAlert) {
     const v = minutes >= 100 ? "100+" : minutes;
-    await send(env, `GO: Woodlands SG to JB is about ${v} min (chart time ~${clock(hours)}), at or below your ${state.threshold} min.`);
+    await send(env, `GO: Woodlands ${label} is about ${v} min (chart time ~${clock(hours)}), at or below your ${state.threshold} min.`);
     return "alerted";
   }
   return below ? "still below" : "above";
@@ -289,19 +286,12 @@ export async function scheduled(env) {
   const state = await loadState(env);
   if (!state.active) return;
 
-  if (state.date < now.date) { // missed day: just switch off
+  if (now.epoch >= state.until) {
     await saveState(env, { active: false });
+    await send(env, `Monitoring ended (${untilLabel(state.until, now)} reached). Send /monitor <direction> <minutes> <duration> to start again.`);
     return;
   }
-  if (state.date > now.date) return; // waiting for tomorrow
-
-  const until = state.until ?? WINDOW_END;
-  if (now.minutes > until) {
-    await saveState(env, { active: false });
-    await send(env, `Monitoring ended (${clock(until / 60)} passed). Send /monitor <minutes> to start again.`);
-    return;
-  }
-  if (now.minutes >= WINDOW_START) await runCheck(env, state);
+  await runCheck(env, state);
 }
 
 export default {

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -23,18 +24,19 @@ from pathlib import Path
 SGT = timezone(timedelta(hours=8))
 STATE_FILE = Path(__file__).resolve().parent.parent / "state" / "monitor.json"
 
-WINDOW_START = 8 * 60          # 08:00 SGT, in minutes
-WINDOW_END = 17 * 60 + 45      # 17:45 SGT: the last check, then monitoring ends
-GRACE_END = 17 * 60 + 55       # a run that starts a little late still counts
 MIN_THRESHOLD = 20             # the chart axis starts at 20
 MAX_THRESHOLD = 100            # ... and tops out at 100+
 MIN_DURATION = 15              # shortest monitoring time, in minutes
-MAX_DURATION = 600             # longest (the window is 9h45m anyway)
+MAX_DURATION = 24 * 60         # longest: 24 hours
+
+DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
 
 HELP = (
     "Commands:\n"
-    "/monitor <minutes> [duration] - tell me when Woodlands SG to JB is at or below that time. "
-    "Duration is optional: 90m, 2h or 1h30m (default: until 17:45). Examples: /monitor 60, /monitor 60 2h\n"
+    "/monitor <direction> <minutes> <duration> - tell me when Woodlands is at or below that time.\n"
+    "Direction: sgjb (SG to JB) or jbsg (JB to SG). Minutes: 20 to 100. "
+    "Duration: how long to watch, e.g. 90m, 2h or 1h30m (15 minutes to 24 hours).\n"
+    "Examples: /monitor sgjb 60 2h, /monitor jbsg 45 90m\n"
     "/stop - stop monitoring\n"
     "/status - show the current setting and latest reading"
 )
@@ -46,16 +48,19 @@ def now_sgt() -> dict:
     n = datetime.now(SGT)
     minutes = n.hour * 60 + n.minute
     return {"date": n.strftime("%Y-%m-%d"), "minutes": minutes, "hours": minutes / 60,
-            "label": clock(minutes / 60)}
-
-
-def tomorrow(date_str: str) -> str:
-    return (datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            "label": clock(minutes / 60), "epoch": int(time.time())}
 
 
 def clock(hours: float) -> str:
     total = int(round(hours * 4) * 15) % (24 * 60)  # nearest 15 minutes
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def until_label(until: int, now: dict) -> str:
+    """The end time in Singapore time, with the date when it is not today."""
+    t = datetime.fromtimestamp(until, SGT)
+    text = t.strftime("%H:%M")
+    return text if t.strftime("%Y-%m-%d") == now["date"] else f"{text} on {t.strftime('%a %d %b')}"
 
 
 def parse_command(text: str):
@@ -70,9 +75,15 @@ def parse_threshold(arg: str):
     return n if MIN_THRESHOLD <= n <= MAX_THRESHOLD else None
 
 
+def parse_direction(text: str):
+    """'sgjb', 'SG-JB', 'sg2jb' -> 'sgjb'; 'jbsg' likewise; anything else -> None."""
+    t = re.sub(r"[-_]", "", text.lower()).replace("2", "to").replace("to", "")
+    return t if t in DIRECTIONS else None
+
+
 def parse_duration(text: str):
     """'90m', '2h', '1h30m' -> minutes, or None if invalid or out of range."""
-    m = re.fullmatch(r"(?:(\d{1,2})h)?(?:(\d{1,3})m)?", text.lower())
+    m = re.fullmatch(r"(?:(\d{1,2})h)?(?:(\d{1,4})m)?", text.lower())
     if not m or not (m.group(1) or m.group(2)):
         return None
     total = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
@@ -80,27 +91,16 @@ def parse_duration(text: str):
 
 
 def parse_monitor(arg: str):
-    """'60', '60 2h' or '60 for 90m' -> (threshold, duration or None), or None if invalid."""
+    """'sgjb 60 2h' or 'jbsg 45 for 90m' -> (direction, threshold, minutes), or None if invalid."""
     parts = arg.lower().split()
-    if len(parts) == 3 and parts[1] == "for":
-        parts = [parts[0], parts[2]]
-    if len(parts) not in (1, 2):
+    if len(parts) == 4 and parts[2] == "for":
+        parts = parts[:2] + parts[3:]
+    if len(parts) != 3:
         return None
-    threshold = parse_threshold(parts[0])
-    if threshold is None:
+    direction, threshold, duration = parse_direction(parts[0]), parse_threshold(parts[1]), parse_duration(parts[2])
+    if direction is None or threshold is None or duration is None:
         return None
-    if len(parts) == 1:
-        return threshold, None
-    duration = parse_duration(parts[1])
-    return None if duration is None else (threshold, duration)
-
-
-def end_minute(start: int, duration) -> int:
-    """The last check slot, as minutes after midnight: a 15-minute slot, never after 17:45."""
-    if duration is None:
-        return WINDOW_END
-    raw = start + duration
-    return min(-(-raw // 15) * 15, WINDOW_END)
+    return direction, threshold, duration
 
 
 def load_state() -> dict:
@@ -145,11 +145,9 @@ def send(text: str) -> None:
 
 def describe(state: dict, now: dict) -> str:
     if not state.get("active"):
-        return "Not monitoring. Send /monitor <minutes> to start."
-    when = "today" if state["date"] == now["date"] else f"from {state['date']} 08:00"
-    until = state.get("until", WINDOW_END)
-    text = (f"Monitoring {when}: alert when Woodlands SG to JB is at or below "
-            f"{state['threshold']} min (checks every 15 min, 08:00-{clock(until / 60)} SGT).")
+        return "Not monitoring. Send /monitor <direction> <minutes> <duration> to start, e.g. /monitor sgjb 60 2h"
+    text = (f"Monitoring Woodlands {DIRECTIONS[state['direction']]}: alert when it is at or below "
+            f"{state['threshold']} min. Checking every 15 min until {until_label(state['until'], now)} SGT.")
     last = state.get("last")
     if last:
         v = "100+" if last["minutes"] >= 100 else last["minutes"]
@@ -161,28 +159,20 @@ def describe(state: dict, now: dict) -> str:
 
 # ---------- Telegram commands ----------
 
-def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send) -> None:
+def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None) -> None:
     if cmd == "monitor":
         parsed = parse_monitor(arg)
         if parsed is None:
-            send(f"Please give a threshold from {MIN_THRESHOLD} to {MAX_THRESHOLD} minutes, and optionally how long "
-                 f"to watch ({MIN_DURATION}m to 10h), e.g. /monitor 60 or /monitor 60 2h")
+            send("Please send a direction, a time and a duration, for example /monitor sgjb 60 2h\n"
+                 "Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).")
             return
-        threshold, duration = parsed
-        date = tomorrow(now["date"]) if now["minutes"] > WINDOW_END else now["date"]
-        start = max(now["minutes"], WINDOW_START) if date == now["date"] else WINDOW_START
-        until = end_minute(start, duration)
+        direction, threshold, duration = parsed
+        until = int(at or now["epoch"]) + duration * 60  # counted from when you sent it
         state.clear()
-        state.update({"active": True, "threshold": threshold, "date": date, "until": until, "below": None})
-        end = clock(until / 60)
-        if date == now["date"] and now["minutes"] >= WINDOW_START:
-            send(f"Monitoring started: I will alert you when Woodlands SG to JB is at or below "
-                 f"{threshold} min. Checking now, then every 15 min until {end}.")
-        elif date == now["date"]:
-            send(f"Monitoring set for today at or below {threshold} min. Checks start at 08:00 and run until {end}.")
-        else:
-            send(f"It is past 17:45, so monitoring at or below {threshold} min starts tomorrow at 08:00 "
-                 f"and runs until {end}.")
+        state.update({"active": True, "direction": direction, "threshold": threshold,
+                      "until": until, "below": None})
+        send(f"Monitoring started: I will alert you when Woodlands {DIRECTIONS[direction]} is at or below "
+             f"{threshold} min. Checking now, then every 15 min until {until_label(until, now)} SGT.")
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
@@ -222,23 +212,20 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bo
                 continue  # ignore everyone except the owner
             parsed = parse_command(msg["text"])
             if parsed:
-                handle_command(state, now, *parsed, send=send)
+                handle_command(state, now, *parsed, send=send, at=msg.get("date"))
             else:
                 send(HELP)
 
     due = False
     if state.get("active"):
-        if state["date"] < now["date"]:
+        if now["epoch"] >= state["until"]:
+            until = state["until"]
             state.clear()
             state["active"] = False
-        elif state["date"] == now["date"]:
-            until = state.get("until", WINDOW_END)
-            if now["minutes"] > until + (GRACE_END - WINDOW_END):
-                state.clear()
-                state["active"] = False
-                send(f"Monitoring ended ({clock(until / 60)} passed). Send /monitor <minutes> to start again.")
-            else:
-                due = now["minutes"] >= WINDOW_START
+            send(f"Monitoring ended ({until_label(until, now)} reached). "
+                 "Send /monitor <direction> <minutes> <duration> to start again.")
+        else:
+            due = True
     state["offset"] = new_offset
     save_state(state)
     return due
@@ -247,8 +234,9 @@ def poll(now: dict | None = None, send=send, get_updates=None, owner=None) -> bo
 # ---------- alert rules (same as the Worker) ----------
 
 def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
-    if not state.get("active") or state.get("date") != now["date"]:
+    if not state.get("active"):
         return "ignored"
+    label = DIRECTIONS[state["direction"]]
 
     if not report.get("ok"):
         if not state.get("readWarned"):
@@ -259,7 +247,7 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     state["readWarned"] = False
 
     # A chart time more than 45 min old, or 20 min ahead, means the page is not current.
-    age = now["hours"] - hours
+    age = (now["hours"] - hours + 12) % 24 - 12  # wraps around midnight
     if age < -0.34 or age > 0.75:
         if not state.get("staleWarned"):
             state["staleWarned"] = True
@@ -274,7 +262,7 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     state["below"] = below
     if should_alert:
         v = "100+" if minutes >= 100 else minutes
-        send(f"GO: Woodlands SG to JB is about {v} min (chart time ~{clock(hours)}), "
+        send(f"GO: Woodlands {label} is about {v} min (chart time ~{clock(hours)}), "
              f"at or below your {state['threshold']} min.")
         return "alerted"
     return "still below" if below else "above"
@@ -283,6 +271,8 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
 def report(shot: str, now: dict | None = None, send=send, read=None) -> str:
     now = now or now_sgt()
     state = load_state()
+    if not state.get("active"):
+        return "ignored"
     if not shot:
         rep = {"ok": False, "error": "the capture step failed"}
     else:
@@ -290,18 +280,11 @@ def report(shot: str, now: dict | None = None, send=send, read=None) -> str:
             if read is None:
                 import chart_reader
                 read = chart_reader.read_chart
-            minutes, hours = read(shot)
+            minutes, hours = read(shot, state["direction"])
             rep = {"ok": True, "minutes": minutes, "chart_hours": hours}
         except (ValueError, OSError) as e:
             rep = {"ok": False, "error": str(e)[:200]}
     result = apply_report(state, rep, now, send)
-    # The last slot: end the session.
-    until = state.get("until", WINDOW_END)
-    if state.get("active") and state["date"] == now["date"] and now["minutes"] >= until:
-        offset = state.get("offset")
-        state.clear()
-        state.update({"active": False, "offset": offset})
-        send(f"Monitoring ended ({clock(until / 60)} reached). Send /monitor <minutes> to start again.")
     save_state(state)
     print(f"Result: {result}")
     return result
