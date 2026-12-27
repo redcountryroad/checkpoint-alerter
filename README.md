@@ -20,7 +20,12 @@ Format: `/monitor <checkpoint> <direction> <minutes> <duration>`. All four are r
 | Minutes | 20 to 100, the range the chart shows |
 | Duration | `90m`, `2h` or `1h30m`, from 15 minutes to 24 hours. The word `for` is optional |
 
-**One-tap buttons:** send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. Four buttons start a 2-hour watch at 60 minutes or less for each checkpoint and direction, and three more run `/status`, `/stop` and `/help`. In the guide, tap a sample command to copy it, then change the numbers. For other thresholds or durations, type the command. The buttons send ordinary commands, so they work in both modes and are answered at the same speed as typed ones.
+**Buttons instead of typing.** Send `/start` or `/help` and the bot shows the guide with a keyboard under the message box. What the keyboard does depends on the mode:
+
+- **Mode B (Cloudflare Worker): a full button menu.** Tap `/monitor` on its own and the bot asks, one message that updates in place: checkpoint (Woodlands or Tuas), direction (SG to JB or JB to SG), minutes (30 to 100) and duration (30m to 12h). The last tap starts watching. Every step has Back and Cancel. It answers instantly, so it feels like an app.
+- **Mode A (cron-job.org): four one-tap presets.** Each button starts a 2-hour watch at 60 minutes or less for one checkpoint and direction, plus `/status`, `/stop` and `/help`. A step-by-step menu is not offered here, because every tap would wait up to 15 minutes for the next workflow run.
+
+In both modes you can still type a full command, and in the guide a tap on a sample command copies it.
 
 **Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
@@ -138,7 +143,8 @@ read -s WEBHOOK_SECRET   # paste the same WEBHOOK_SECRET as the Worker
 read    WORKER_URL       # e.g. https://traffic-monitor.<your-subdomain>.workers.dev
 curl -sS "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
   --data-urlencode "url=${WORKER_URL}/telegram" \
-  --data-urlencode "secret_token=${WEBHOOK_SECRET}"
+  --data-urlencode "secret_token=${WEBHOOK_SECRET}" \
+  --data-urlencode 'allowed_updates=["message","callback_query"]'
 ```
 
 ### B3. Give GitHub the report address
@@ -149,7 +155,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 Do **not** add `TELEGRAM_BOT_TOKEN` to GitHub in this mode: the Worker sends all messages.
 
 ### B4. Test
-Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Try `/monitor tuas jbsg 100 15m` too, and `/pin`.
+Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", then within a minute or two a GO message, because every reading is at or below 100. Then `/status` and `/stop`. Also tap `/monitor` on its own and walk through the buttons (checkpoint, direction, minutes, duration). Try `/monitor tuas jbsg 100 15m` too, and `/pin`.
 
 ## Files
 

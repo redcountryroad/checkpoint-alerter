@@ -107,9 +107,9 @@ export function parseMonitor(arg) {
 const GUIDE = [
   "<b>Checkpoint Alerter guide</b>",
   "",
-  "<b>Quick start:</b> tap one of the buttons below the message box. Each one starts watching for 2 hours at 60 minutes or less.",
+  "<b>Quick start:</b> tap /monitor below the message box, then pick the checkpoint, direction, minutes and duration from the buttons. No typing needed.",
   "",
-  "<b>Or type your own:</b>",
+  "<b>Or type it in one go:</b>",
   "<code>/monitor woodlands sgjb 60 2h</code>",
   "<code>/monitor tuas jbsg 45 90m</code>",
   "Tap a command above to copy it, then change the numbers.",
@@ -130,13 +130,9 @@ const GUIDE = [
     "Times are read from the chart image, so they are approximate.",
 ].join("\n");
 
-// One-tap buttons under the message box.
+// Buttons under the message box. /monitor on its own opens the pick-from-buttons menu.
 const KEYBOARD = {
-  keyboard: [
-    ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
-    ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
-    ["/status", "/stop", "/help"],
-  ],
+  keyboard: [["/monitor"], ["/status", "/stop", "/help"]],
   resize_keyboard: true,
   is_persistent: true,
 };
@@ -151,12 +147,12 @@ async function saveState(env, state) {
 }
 
 // Returns the sent message's id, or null if it failed.
-async function telegram(env, method, params) {
+async function telegram(env, method, params, withChat = true) {
   try {
     const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: Number(env.TELEGRAM_CHAT_ID), ...params }),
+      body: JSON.stringify(withChat ? { chat_id: Number(env.TELEGRAM_CHAT_ID), ...params } : params),
     });
     if (!r.ok) {
       console.error(`Telegram ${method} failed:`, r.status);
@@ -236,25 +232,104 @@ function describeState(state, now) {
   return text;
 }
 
+// ---------- pick-from-buttons menu ----------
+
+const THRESHOLD_CHOICES = [30, 40, 50, 60, 70, 80, 90, 100];
+const DURATION_CHOICES = ["30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h"];
+
+const chunk = (items, n) => Array.from({ length: Math.ceil(items.length / n) }, (_, i) => items.slice(i * n, i * n + n));
+const menuData = (parts) => ["m", ...parts].join("|");
+
+// parts = the choices made so far, in order: checkpoint, direction, minutes. Returns { text, inline_keyboard }.
+export function menu(parts) {
+  const [cp, dir, mins] = parts;
+  let text, rows;
+  if (parts.length === 0) {
+    text = "Which checkpoint?";
+    rows = [Object.entries(CHECKPOINTS).map(([k, v]) => ({ text: v, callback_data: menuData([k]) }))];
+  } else if (parts.length === 1) {
+    text = `${CHECKPOINTS[cp]}: which direction?`;
+    rows = [Object.entries(DIRECTIONS).map(([k, v]) => ({ text: v, callback_data: menuData([cp, k]) }))];
+  } else if (parts.length === 2) {
+    text = `${CHECKPOINTS[cp]} ${DIRECTIONS[dir]}: alert me when the time is at or below…`;
+    rows = chunk(THRESHOLD_CHOICES.map((n) => ({ text: `${n} min`, callback_data: menuData([cp, dir, n]) })), 4);
+  } else {
+    text = `${CHECKPOINTS[cp]} ${DIRECTIONS[dir]}, at or below ${mins} min: watch for how long?`;
+    rows = chunk(DURATION_CHOICES.map((d) => ({ text: d, callback_data: menuData([cp, dir, mins, d]) })), 4);
+  }
+  const nav = [];
+  if (parts.length > 0) nav.push({ text: "« Back", callback_data: menuData(parts.slice(0, -1)) });
+  nav.push({ text: "Cancel", callback_data: "x" });
+  return { text, inline_keyboard: [...rows, nav] };
+}
+
+// Check each choice in order. Returns the valid parts, or null if the button is out of date.
+export function parseMenuParts(parts) {
+  if (parts.length > 4) return null;
+  if (parts.length > 0 && parseCheckpoint(parts[0]) === null) return null;
+  if (parts.length > 1 && parseDirection(parts[1]) === null) return null;
+  if (parts.length > 2 && parseThreshold(parts[2]) === null) return null;
+  if (parts.length > 3 && parseDuration(parts[3]) === null) return null;
+  return parts;
+}
+
+async function openMenu(env) {
+  const m = menu([]);
+  return telegram(env, "sendMessage", { text: m.text, reply_markup: { inline_keyboard: m.inline_keyboard } });
+}
+
+async function handleCallback(env, ctx, cq) {
+  await telegram(env, "answerCallbackQuery", { callback_query_id: cq.id }, false);
+  const messageId = cq.message.message_id;
+  const edit = (text, inline_keyboard) =>
+    telegram(env, "editMessageText", {
+      message_id: messageId,
+      text,
+      reply_markup: { inline_keyboard: inline_keyboard || [] },
+    });
+  const data = String(cq.data || "");
+  if (data === "x") return edit("Cancelled. Send /monitor to start again.");
+  const parts = data.startsWith("m") ? parseMenuParts(data.split("|").slice(1).filter((p) => p !== "")) : null;
+  if (parts === null) return edit("That menu is out of date. Send /monitor to start again.");
+  if (parts.length < 4) {
+    const m = menu(parts);
+    return edit(m.text, m.inline_keyboard);
+  }
+  const [checkpoint, direction, threshold, duration] = parts;
+  const text = await startMonitor(env, ctx, {
+    checkpoint,
+    direction,
+    threshold: Number(threshold),
+    duration: parseDuration(duration),
+  });
+  return edit(text);
+}
+
 // ---------- Telegram commands ----------
+
+// Save the new session, start a check now, and return the confirmation text.
+async function startMonitor(env, ctx, { checkpoint, direction, threshold, duration }, sentAt) {
+  const now = sgtNow();
+  const until = (sentAt || now.epoch) + duration * 60; // counted from when you sent it
+  const next = { active: true, checkpoint, direction, threshold, until, below: null };
+  await saveState(env, next);
+  ctx.waitUntil(runCheck(env, next));
+  return `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`;
+}
 
 async function handleCommand(env, ctx, cmd, arg, sentAt) {
   const now = sgtNow();
   const state = await loadState(env);
 
   if (cmd === "monitor") {
+    if (arg === "") return openMenu(env); // no typing: pick from buttons
     const parsed = parseMonitor(arg);
     if (parsed === null) {
       return send(env, "Please send a checkpoint, a direction, a time and a duration, for example /monitor woodlands sgjb 60 2h\n" +
-        "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).");
+        "Checkpoint: woodlands or tuas. Direction: sgjb or jbsg. Minutes: 20 to 100. Duration: 15m to 24h (like 90m, 2h or 1h30m).\n" +
+        "Or send /monitor on its own and pick from buttons.");
     }
-    const { checkpoint, direction, threshold, duration } = parsed;
-    const until = (sentAt || now.epoch) + duration * 60; // counted from when you sent it
-    const next = { active: true, checkpoint, direction, threshold, until, below: null };
-    await saveState(env, next);
-    await send(env, `Monitoring started: I will alert you when ${CHECKPOINTS[checkpoint]} ${DIRECTIONS[direction]} is at or below ${threshold} min. Checking now, then every 15 min until ${untilLabel(until, now)} SGT.`);
-    ctx.waitUntil(runCheck(env, next));
-    return;
+    return send(env, await startMonitor(env, ctx, parsed, sentAt));
   }
   if (cmd === "stop") {
     await saveState(env, { active: false });
@@ -274,6 +349,12 @@ async function handleTelegram(request, env, ctx) {
     update = await request.json();
   } catch {
     return new Response("bad request", { status: 400 });
+  }
+  const cq = update.callback_query;
+  if (cq) {
+    // Button taps: only from the owner's chat.
+    if (String(cq.message?.chat?.id) === String(env.TELEGRAM_CHAT_ID)) await handleCallback(env, ctx, cq);
+    return new Response("ok");
   }
   const msg = update.message;
   // Ignore everyone except the owner's chat, silently.
