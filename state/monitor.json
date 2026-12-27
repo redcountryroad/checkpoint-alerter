@@ -10,8 +10,8 @@
     "minutes": 22
   },
   "offset": 626171110,
-  "readWarned": false,
-  "slot": 2997337,
+  "readWarned": true,
+  "slot": 2997338,
   "staleWarned": true,
   "threshold": 60,
   "until": 1798429887
