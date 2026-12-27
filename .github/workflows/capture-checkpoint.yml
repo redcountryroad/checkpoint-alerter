@@ -1,7 +1,9 @@
 name: Capture checkpoint.sg traffic
 
-# Started only by the Cloudflare Worker (or by hand) while someone is
-# monitoring. There is no schedule here. See README.md.
+# Started from outside, every 15 minutes, by either:
+#   - an external timer such as cron-job.org   (GitHub-only mode), or
+#   - the Cloudflare Worker, only while monitoring (Worker mode).
+# There is no schedule in this file. See README.md.
 on:
   workflow_dispatch:
 
@@ -16,43 +18,69 @@ jobs:
   capture:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Set WORKER_URL (a secret) only if you use the Cloudflare Worker.
+      WORKER_URL: ${{ secrets.WORKER_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-          cache: pip
+
+      # Worker mode: the Worker already decided, so always capture.
+      # GitHub-only mode: read Telegram commands and decide here.
+      - name: Check Telegram and decide
+        id: decide
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -n "$WORKER_URL" ]; then
+            echo "capture=true" >> "$GITHUB_OUTPUT"
+          else
+            python scripts/standalone.py poll
+          fi
 
       - name: Install dependencies
+        if: steps.decide.outputs.capture == 'true'
         run: |
           pip install -r requirements.txt
           playwright install --with-deps chromium
 
       - name: Capture today's chart
         id: capture
+        if: steps.decide.outputs.capture == 'true'
         run: python scripts/capture_traffic.py
 
-      - name: Commit and push the capture
-        if: steps.capture.outputs.shot != ''
+      # Reads the chart. Worker mode: tells the Worker. GitHub-only mode: applies
+      # the alert rules here and messages Telegram. Runs even if the capture
+      # failed, so you are told about it.
+      - name: Read the chart and alert
+        if: always() && steps.decide.outputs.capture == 'true'
+        env:
+          REPORT_SECRET: ${{ secrets.REPORT_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SHOT: ${{ steps.capture.outputs.shot }}
         run: |
+          if [ -n "$WORKER_URL" ]; then
+            python scripts/report.py "$SHOT"
+          else
+            python scripts/standalone.py report "$SHOT"
+          fi
+
+      - name: Commit captures and state
+        if: always()
+        run: |
+          mkdir -p chart state
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add chart/
+          git add chart state
           if git diff --cached --quiet; then
-            echo "No new captures."
+            echo "Nothing to commit."
             exit 0
           fi
-          git commit -m "Add chart capture $(TZ=Asia/Singapore date +'%Y-%m-%d %H:%M') SGT"
+          git commit -m "Update chart captures and monitor state $(TZ=Asia/Singapore date +'%Y-%m-%d %H:%M') SGT"
           git pull --rebase origin "${GITHUB_REF_NAME}"
           git push
-
-      # Reads the chart and tells the Worker, which decides whether to message
-      # Telegram. Runs even if the capture failed, so you are told about it.
-      - name: Report to the Worker
-        if: always()
-        env:
-          WORKER_URL: ${{ secrets.WORKER_URL }}
-          REPORT_SECRET: ${{ secrets.REPORT_SECRET }}
-          SHOT: ${{ steps.capture.outputs.shot }}
-        run: python scripts/report.py "$SHOT"
