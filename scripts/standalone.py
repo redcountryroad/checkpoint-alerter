@@ -1,28 +1,26 @@
 #!/usr/bin/env python3
-"""GitHub-only mode: no Cloudflare Worker.
+"""GitHub-only mode: no Cloudflare Worker. Shared rules and the entry point.
 
-An external timer (for example cron-job.org) starts the workflow every 15 minutes.
-Each run reads your Telegram commands, keeps its state in state/monitor.json,
-and, while monitoring is on, checks the chart and messages you.
+An external timer (for example cron-job.org) starts the workflow every minute or so.
+Each run reads Telegram messages from every user who joined with an invite, keeps their watches
+in a private state file, and, while any watch is due, checks the chart and messages each user.
 
   python3 scripts/standalone.py poll            read Telegram, decide whether to capture
-  python3 scripts/standalone.py report [IMAGE]  read the chart, alert, save state
+  python3 scripts/standalone.py report [IMAGE]  read the chart once, alert every user who is due
 
-Environment (GitHub Actions secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
-The rules match worker/src/index.js, so both modes behave the same.
+This file holds the rules (parsing, messages, alert logic). scripts/multiuser.py holds the users,
+the invites, the private state and the Telegram plumbing.
+
+Environment (GitHub Actions secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the admin), and for
+more than one user ARCHIVE_TOKEN and ARCHIVE_REPO (the private repo that holds the state).
 """
-import json
 import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 SGT = timezone(timedelta(hours=8))
-STATE_FILE = Path(__file__).resolve().parent.parent / "state" / "monitor.json"
 
 MIN_THRESHOLD = 20             # the chart axis starts at 20
 MAX_THRESHOLD = 100            # ... and tops out at 100+
@@ -52,15 +50,15 @@ GUIDE = (
     "You get an estimate every check, and a \U0001F7E2 GO with sound whenever it is at or below your number. "
     "Times come from the chart image, so they are approximate.\n"
     "\n"
-    "/status  /stop  /pin  /help"
+    "/status  /stop  /pin  /help  /forget"
 )
 HELP = GUIDE
 
-def webapp_url():
+def webapp_url(chat_id=None):
     """The address of the "Build a watch" mini app (docs/index.html on GitHub Pages).
 
     Set WEBAPP_URL to override, otherwise it is built from the repository name. Telegram only
-    allows these buttons in a private chat, so there is none for a group or channel.
+    allows these buttons in a private chat (a positive chat id), so there is none for a group.
     """
     url = os.environ.get("WEBAPP_URL", "").strip()
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -68,21 +66,21 @@ def webapp_url():
         owner, name = repo.split("/", 1)
         url = f"https://{owner.lower()}.github.io/{name}/"
     try:
-        private = int(os.environ.get("TELEGRAM_CHAT_ID", "0")) > 0
+        private = int(chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHAT_ID", "0")) > 0
     except ValueError:
         private = False
     return url if url.startswith("https://") and private else None
 
 
-def build_button() -> list:
-    url = webapp_url()
+def build_button(chat_id=None) -> list:
+    url = webapp_url(chat_id)
     return [[{"text": "Build a watch", "web_app": {"url": url}}]] if url else []
 
 
-def idle_keyboard() -> dict:
+def idle_keyboard(chat_id=None) -> dict:
     """Before a watch starts: the mini app, then ready-made commands."""
     return {
-        "keyboard": build_button() + [
+        "keyboard": build_button(chat_id) + [
             ["/monitor woodlands sgjb 60 2h", "/monitor woodlands jbsg 60 2h"],
             ["/monitor tuas sgjb 60 2h", "/monitor tuas jbsg 60 2h"],
             ["/status", "/stop", "/help"],
@@ -92,17 +90,17 @@ def idle_keyboard() -> dict:
     }
 
 
-def active_keyboard() -> dict:
+def active_keyboard(chat_id=None) -> dict:
     """While a watch is running: the commands that matter then, and the mini app for a new one."""
     return {
-        "keyboard": [["/status", "/stop"]] + build_button() + [["/help"]],
+        "keyboard": [["/status", "/stop"]] + build_button(chat_id) + [["/help"]],
         "resize_keyboard": True,
         "is_persistent": True,
     }
 
 
-def keyboard_for(state: dict) -> dict:
-    return active_keyboard() if state.get("active") else idle_keyboard()
+def keyboard_for(state: dict, chat_id=None) -> dict:
+    return active_keyboard(chat_id) if state.get("active") else idle_keyboard(chat_id)
 
 
 # ---------- helpers ----------
@@ -187,79 +185,6 @@ def label_of(state: dict) -> str:
     return f"{CHECKPOINTS[state.get('checkpoint', 'woodlands')]} {DIRECTIONS[state['direction']]}"
 
 
-def load_state() -> dict:
-    try:
-        return json.loads(STATE_FILE.read_text())
-    except (OSError, ValueError):
-        return {"active": False}
-
-
-def save_state(state: dict) -> None:
-    text = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    if STATE_FILE.exists() and STATE_FILE.read_text() == text:
-        return
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(text)
-
-
-def telegram(method: str, params: dict):
-    """Call the Telegram Bot API. Errors never include the URL (it holds the token)."""
-    token = os.environ["TELEGRAM_BOT_TOKEN"]
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/{method}",
-        data=json.dumps(params).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)["result"]
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Telegram {method} failed (HTTP {e.code})") from None
-    except (urllib.error.URLError, ValueError, KeyError):
-        raise RuntimeError(f"Telegram {method} failed") from None
-
-
-def send(text: str, silent: bool = False, keyboard: dict = None) -> None:
-    """Send a Telegram message. silent=True delivers it without a sound or buzz.
-    keyboard replaces the button keyboard under the message box."""
-    params = {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text, "disable_notification": silent}
-    if keyboard:
-        params["reply_markup"] = keyboard
-    try:
-        telegram("sendMessage", params)
-    except RuntimeError as e:
-        print(e, file=sys.stderr)
-
-
-def send_guide(text: str = None, keyboard: dict = None) -> "int | None":
-    """Send the guide with the button keyboard. Returns the message id."""
-    try:
-        r = telegram("sendMessage", {"chat_id": int(os.environ["TELEGRAM_CHAT_ID"]), "text": text or GUIDE,
-                                     "parse_mode": "HTML", "reply_markup": keyboard or idle_keyboard()})
-        return r.get("message_id")
-    except RuntimeError as e:
-        print(e, file=sys.stderr)
-        return None
-
-
-def send_and_pin(text: str = None, keyboard: dict = None) -> None:
-    """Send the guide and pin it. In a group or channel the bot needs permission to pin."""
-    chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
-    message_id = send_guide(text, keyboard)
-    try:
-        if message_id is None:
-            raise RuntimeError("no message to pin")
-        telegram("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": True})
-    except RuntimeError as e:
-        print(e, file=sys.stderr)
-        send("I could not pin the guide. Pin it yourself: press and hold the message above, then choose Pin. "
-             "In a group or channel, make the bot an admin that can pin messages.")
-
-
-_real_send = send
-
-
 def describe(state: dict, now: dict) -> str:
     if not state.get("active"):
         return "Not monitoring. Send /monitor <checkpoint> <direction> <minutes> <duration> [every] to start, e.g. /monitor woodlands sgjb 60 2h"
@@ -277,7 +202,15 @@ def describe(state: dict, now: dict) -> str:
 
 # ---------- Telegram commands ----------
 
-def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=None, pin=None, guide=None) -> None:
+def handle_command(state: dict, now: dict, cmd: str, arg: str, send, at=None, pin=None, guide=None,
+                   chat_id=None) -> None:
+    """Run one command for one user. `state` is that user's watch and is changed in place.
+
+    send(text, silent=False, keyboard=None), guide(text, keyboard=None) and pin(text, keyboard=None)
+    deliver to that user's chat. chat_id only decides whether the Build a watch button is offered.
+    """
+    guide = guide or (lambda text, keyboard=None: send(text, keyboard=keyboard))
+    pin = pin or guide
     if cmd == "monitor":
         parsed = parse_monitor(arg)
         if parsed is None:
@@ -298,88 +231,23 @@ def handle_command(state: dict, now: dict, cmd: str, arg: str, send=send, at=Non
                       "until": until, "every": every, "below": None})
         send(f"Monitoring started: {CHECKPOINTS[checkpoint]} {DIRECTIONS[direction]}. Every {every} min until "
              f"{until_label(until, now)} SGT, starting now, I will send a \U0001F7E2 GO whenever it is at or below "
-             f"{threshold} min, and a quiet estimate when it is above.", keyboard=active_keyboard())
+             f"{threshold} min, and a quiet estimate when it is above.", keyboard=active_keyboard(chat_id))
     elif cmd == "stop":
         was = state.get("active")
         state.clear()
         state["active"] = False
-        send("Monitoring stopped." if was else "Monitoring was not on.", keyboard=idle_keyboard())
+        send("Monitoring stopped." if was else "Monitoring was not on.", keyboard=idle_keyboard(chat_id))
     elif cmd == "status":
         send(describe(state, now))
     elif cmd == "pin":
-        (pin or send_and_pin)(GUIDE, keyboard=keyboard_for(state))
+        pin(GUIDE, keyboard=keyboard_for(state, chat_id))
     else:  # /start, /help and anything else
-        (guide or send)(HELP, keyboard=keyboard_for(state))
-
-
-def poll(now: dict | None = None, send=send, get_updates=None, owner=None, pin=None, guide=None) -> bool:
-    """Read new Telegram messages and return True if a chart check is due."""
-    now = now or now_sgt()
-    owner = owner if owner is not None else os.environ["TELEGRAM_CHAT_ID"]
-    if guide is None and send is _real_send:
-        guide = send_guide  # the guide goes out as HTML with the button keyboard
-    state = load_state()
-    offset = state.pop("offset", None)
-
-    if get_updates is None:
-        def get_updates(off):
-            return telegram("getUpdates", {"offset": off, "timeout": 0, "allowed_updates": ["message"]})
-    try:
-        updates = get_updates(offset or 0)
-    except RuntimeError as e:
-        print(e, file=sys.stderr)  # for example a webhook is set on this bot
-        updates = []
-
-    if offset is None:
-        # First run: skip any old backlog so stale commands are not obeyed.
-        new_offset = max((u["update_id"] for u in updates), default=-1) + 1
-    else:
-        new_offset = offset
-        for u in updates:
-            new_offset = u["update_id"] + 1
-            msg = u.get("message") or {}
-            if str(msg.get("chat", {}).get("id")) != str(owner):
-                continue  # ignore everyone except the owner
-            text = msg.get("text")
-            if "web_app_data" in msg:
-                # Sent by the "Build a watch" mini app. Only a /monitor command is accepted from it,
-                # and it goes through the same checks as a typed one.
-                data = str((msg["web_app_data"] or {}).get("data", ""))[:200]
-                parsed_app = parse_command(data)
-                if not parsed_app or parsed_app[0] != "monitor":
-                    continue
-                text = data
-            if not text:
-                continue
-            parsed = parse_command(text)
-            if parsed:
-                handle_command(state, now, *parsed, send=send, at=msg.get("date"), pin=pin, guide=guide)
-            else:
-                (guide or send)(HELP, keyboard=keyboard_for(state))
-
-    due = False
-    if state.get("active"):
-        if now["epoch"] >= state["until"]:
-            until = state["until"]
-            state.clear()
-            state["active"] = False
-            send(f"Monitoring ended ({until_label(until, now)} reached). "
-                 "Send /monitor <checkpoint> <direction> <minutes> <duration> to start again.",
-                 keyboard=idle_keyboard())
-        else:
-            # Check once per interval even if this runs more often (for example every minute).
-            # A new /monitor checks at once. Intervals line up with the clock: :00, :15, :30, :45 for 15.
-            slot = now["epoch"] // (state.get("every", DEFAULT_EVERY) * 60)
-            due = state.get("slot") != slot
-            state["slot"] = slot
-    state["offset"] = new_offset
-    save_state(state)
-    return due
+        guide(HELP, keyboard=keyboard_for(state, chat_id))
 
 
 # ---------- alert rules (same as the Worker) ----------
 
-def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
+def apply_report(state: dict, report: dict, now: dict, send) -> str:
     if not state.get("active"):
         return "ignored"
     label = label_of(state)
@@ -423,41 +291,20 @@ def apply_report(state: dict, report: dict, now: dict, send=send) -> str:
     return "above"
 
 
-def report(shot: str, now: dict | None = None, send=send, read=None) -> str:
-    now = now or now_sgt()
-    state = load_state()
-    if not state.get("active"):
-        return "ignored"
-    if not shot:
-        rep = {"ok": False, "error": "the capture step failed"}
-    else:
-        try:
-            if read is None:
-                import chart_reader
-                read = chart_reader.read_chart
-            minutes, hours = read(shot, state.get("checkpoint", "woodlands"), state["direction"])
-            rep = {"ok": True, "minutes": minutes, "chart_hours": hours}
-        except (ValueError, OSError) as e:
-            rep = {"ok": False, "error": str(e)[:200]}
-    result = apply_report(state, rep, now, send)
-    save_state(state)
-    print(f"Result: {result}")
-    return result
-
-
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd not in ("poll", "report"):
+        sys.exit(__doc__)
+    import multiuser  # the users, invites, private state and Telegram plumbing
     if cmd == "poll":
-        due = poll()
+        due = multiuser.run_poll()
         print(f"Capture due: {due}")
         out = os.environ.get("GITHUB_OUTPUT")
         if out:
             with open(out, "a") as f:
                 f.write(f"capture={'true' if due else 'false'}\n")
-    elif cmd == "report":
-        report(sys.argv[2] if len(sys.argv) > 2 else "")
     else:
-        sys.exit(__doc__)
+        multiuser.run_report(sys.argv[2] if len(sys.argv) > 2 else "")
 
 
 if __name__ == "__main__":

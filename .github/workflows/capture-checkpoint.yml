@@ -38,6 +38,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # The private repo that holds the user list and watches (the same one as the archive).
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
         run: |
           if [ -n "$WORKER_URL" ]; then
             echo "capture=true" >> "$GITHUB_OUTPUT"
@@ -65,6 +67,7 @@ jobs:
           REPORT_SECRET: ${{ secrets.REPORT_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
           SHOT: ${{ steps.capture.outputs.shot }}
         run: |
           if [ -n "$WORKER_URL" ]; then

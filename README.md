@@ -10,7 +10,10 @@ Tell a Telegram bot which checkpoint and direction to watch, the travel time you
 /stop                           stop watching
 /help                           show the guide
 /pin                            send the guide again and pin it in the chat
+/forget                         leave the bot and delete your data
 ```
+
+In mode A, other people can use the same bot with **their own watches and alerts**, by invite link (see "Sharing with other people"). Mode B is for one person.
 
 Format: `/monitor <checkpoint> <direction> <minutes> <duration> [every]`. The first four are required, in this order. The last one is optional.
 
@@ -66,8 +69,9 @@ Who starts the workflow, and where the state lives, is the only difference.
 |---|---|---|
 | Timer | [cron-job.org](https://cron-job.org) calls the GitHub API | The Worker's own free cron trigger |
 | Telegram commands | Read by the workflow on every run: about a minute if the job runs every minute, up to 15 min if every 15 | Answered instantly by the Worker |
-| State | `state/monitor.json` in this repo (visible if the repo is public) | Cloudflare KV, private |
+| State | `bot/state.json` in your private archive repo. Without one, a public `state/monitor.json` and you only | Cloudflare KV, private |
 | Runs while idle | 96 short runs a day (every 15 min), 288 (every 5 min) or 1,440 (every minute), free in a public repo | None |
+| People | You, plus anyone you invite, each with their own watch (up to 100) | One person only |
 | Accounts needed | GitHub, Telegram, cron-job.org | GitHub, Telegram, Cloudflare |
 
 Use **one** mode per bot. Both read Telegram updates, so they cannot run together on the same bot. Pick A for the least setup, or B for instant replies and no idle runs.
@@ -93,7 +97,9 @@ These are the choices the project was built around.
 | Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived as `chart/<date>/<date>_<time>.png`. In the reference setup they go to a separate private repo, so the public repo shows no capture times or charts |
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
 | Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check. While the chart cannot be read there is no estimate to send |
-| Bot access | Only your own chat ID is obeyed. The first run after setup skips old messages |
+| Bot access | Mode A: you (the admin) plus anyone who joined with an invite link, up to 100. Mode B: only you. Strangers are ignored. The first run after setup skips old messages |
+| Invites | Single-use by default (7 days, one person each). The admin can switch to one reusable link with `/invitemode reusable`. Codes are stored hashed |
+| State | The user list and every watch live in `bot/state.json` in the private archive repo, never in the public repo |
 | Guide | A short guide (about 650 characters): the Build a watch button, two example commands, the five parts and the other commands. `/start`, `/help` and `/pin` send it with a button keyboard. `/pin` pins it in the chat |
 | Messages | `🟢 GO: …` with sound at or below the threshold, every check. A quiet estimate above it. "Monitoring started" and "Monitoring ended" bracket a session. The keyboard switches between the start buttons and `/status` `/stop` |
 | Constructor | A Telegram mini app ("Build a watch", `docs/index.html` on GitHub Pages) builds the command from taps and typed values (minutes 20 to 100, duration 15m to 24h, interval 5m to 60m) and sends it as one message. Works in both modes. Private chats only. Mode B also has a tap-by-tap menu |
@@ -116,6 +122,37 @@ If an upload fails, the run logs a warning, the alert still goes out, and that o
 
 Already-committed captures stay in this repo's history. To remove them, copy them to the archive and then rewrite the history (for example with `git filter-branch --index-filter 'git rm -r --cached --ignore-unmatch -q chart' -- --all`, then `git push --force`). Commit URLs may still work for a while after that. If that matters, ask GitHub Support to purge the cached views, or recreate the repo.
 
+## Sharing with other people (mode A)
+
+Nobody is added by hand. You send a link, a person opens it and presses **Start**, and from then on they have their own watch, alerts and keyboard. Everyone shares one chart capture, so checkpoint.sg gets the same load whether there is one user or a hundred.
+
+**It needs a private repo.** The list of people (Telegram chat IDs and first names) and their watches are kept in `bot/state.json` in the private archive repo from "Keep captures private", never in this public repo. Set the `ARCHIVE_TOKEN` and `ARCHIVE_REPO` secrets first. Without them the bot answers only the admin and the invite commands are switched off.
+
+**You are the admin.** The admin is the chat ID in `TELEGRAM_CHAT_ID`. These commands work only for the admin:
+
+| Command | What it does |
+|---|---|
+| `/invite` | Makes an invite link, `https://t.me/<bot>?start=<code>`. In the default **single-use** mode each link works for one person and expires after 7 days. In **reusable** mode it shows one standing link |
+| `/invite rotate` | Reusable mode only: makes a new link and kills the old one |
+| `/invitemode single` / `/invitemode reusable` | Chooses which kind `/invite` makes. Switching to single-use stops the reusable link working. Links already issued as single-use stay valid until used or expired |
+| `/users` | How many places are used (of 100), each person's name and ID, and who is watching what |
+| `/kick <id>` | Removes a person. They are told, and need a new link to come back |
+| `/admin` | Lists these commands |
+
+**Joining.** The person opens the link, presses **Start**, and gets a welcome message and the guide. Someone without a valid link who sends `/start` is told the bot is private. Everything else they send is ignored. A link that was already used, has expired, or is wrong gets "not valid". When all 100 places are taken, new people are told the bot is full, and the link is not used up.
+
+**Leaving.** `/forget` deletes a person's data and stops their watch. If someone blocks the bot, they are removed automatically and their place is freed.
+
+**Limits and privacy**
+- **100 people**, including you. Change it with a `MAX_USERS` value in the workflow environment if you really want to.
+- Only private chats work for others. Groups and channels are ignored.
+- The private state holds each person's Telegram chat ID, first name, when they joined and their current watch. Single-use codes are stored only as hashes. Logs show counts, never IDs or names.
+- You are keeping other people's data, so keep the archive repo private and use `/forget` and `/kick` when someone asks.
+
+**Telegram settings** (in @BotFather): `/setjoingroups` → Disable, `/setcommands` → list `monitor`, `status`, `stop`, `help`, `pin`, `forget` (leave the admin commands out), `/setdescription` → for example "Private bot. Use the invite link you were given."
+
+**Check rate and load.** With many people the bot sends many messages in one go. It stays under Telegram's limit of about 30 messages a second, so a slot with 100 people takes a few seconds to send. The workflow still captures the chart only when someone's interval is due.
+
 ## Common steps (both modes)
 
 ### 1. Create the Telegram bot
@@ -137,6 +174,8 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 - `TELEGRAM_CHAT_ID`
 
 Do **not** add `WORKER_URL`: its presence switches the workflow to Worker mode.
+
+To let other people use the bot, also add `ARCHIVE_TOKEN` and `ARCHIVE_REPO` (see "Keep captures private" and "Sharing with other people"). They hold the user list as well as the captures.
 
 ### A2. Make sure the bot has no webhook
 If this bot was ever used with a webhook, clear it once (it is the only way `getUpdates` works):
@@ -223,19 +262,21 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 | `.github/workflows/capture-checkpoint.yml` | The workflow. Started from outside, no schedule inside |
 | `scripts/capture_traffic.py` | Playwright capture of today's panel |
 | `scripts/chart_reader.py` | Reads minutes and chart time for both checkpoints and both directions from the image |
-| `scripts/standalone.py` | Mode A: Telegram commands, state and alert rules |
+| `scripts/standalone.py` | Mode A: commands, messages and alert rules, and the entry point |
+| `scripts/multiuser.py` | Mode A: users, invite links, private state and the Telegram sending |
 | `scripts/report.py` | Mode B: sends the reading to the Worker |
 | `scripts/archive.py` | Optional: uploads a capture to a separate private repo |
 | `docs/index.html` | The "Build a watch" mini app, served by GitHub Pages |
 | `worker/src/index.js` | Mode B: the Cloudflare Worker (commands, scheduler, alert rules) |
 | `worker/wrangler.example.toml` | Worker settings template (copy to `wrangler.toml`, which is git-ignored) |
-| `state/monitor.json` | Mode A only: on/off, checkpoint, direction, threshold, end time, last reading |
+| `state/monitor.json` | Mode A without a private repo only: the admin's watch, no IDs. Unused once a private repo is set |
 | `chart/` | Archived captures (here, or in the private archive repo if configured) |
 
 ## Security notes
 - **The mini app page is public** (GitHub Pages) but holds no secrets. It loads only Telegram's own script, stores nothing, and only builds a command that you then send to your own bot. The bot accepts nothing but a `/monitor` command from it, runs the same checks as for typed text, and ignores other chats.
+- **Other people's data:** their chat IDs and first names are in `bot/state.json` in the private repo only. Never make that repo public, and never copy its contents into the public one. The workflow logs show counts, not IDs.
 - **Secrets** (including the optional `ARCHIVE_TOKEN` and `ARCHIVE_REPO`) live only in GitHub Actions secrets (and Cloudflare Worker secrets in mode B). The repo contains none, and `worker/wrangler.toml` is git-ignored. The cron-job.org job stores your GitHub token in its own settings, never in the repo.
-- Only messages from **your chat ID** are obeyed. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
+- Only messages from **you or people you invited** are obeyed (mode A), and only from you in mode B. In mode B the webhook also requires `WEBHOOK_SECRET`, and the Worker's `/report` endpoint requires `REPORT_SECRET`.
 - The GitHub token is limited to this repository and to running workflows. If it leaks, revoke it in GitHub settings.
 - The workflow has no pull-request trigger, so forks cannot run it or read its secrets.
 - **If your repo is public:** in **Settings → Actions → General**, require approval for workflow runs from outside collaborators. Anyone can read the Actions logs and (mode A) `state/monitor.json`, and the archived charts too unless you use a private archive repo. The capture times (when archived here) and `state/monitor.json` show when you monitored and which checkpoint, direction and threshold you chose. They hold no names, tokens or chat IDs.
@@ -248,6 +289,10 @@ Send `/monitor woodlands sgjb 100 15m`. You should get "Monitoring started", the
 - **cron-job.org shows 404:** check `<owner>/<repo>` in the URL and that the workflow file is `capture-checkpoint.yml` on the `main` branch.
 - **The bot never replies (mode A):** the bot may still have a webhook. Repeat step A2. Also check that `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set as repo secrets and that `WORKER_URL` is not.
 - **The bot says "Please send a checkpoint, a direction, a time and a duration".** The first four parts are needed, in that order, and the duration needs a unit: `/monitor woodlands sgjb 60 2h`. A bare `2` is not accepted. The optional last part is 5m to 60m and cannot be longer than the duration.
+- **Someone says "This bot is private":** they need an invite link from you. Send `/invite` in your own chat and give them the link.
+- **"That invite link is not valid":** single-use links work once and expire after 7 days. Make a new one with `/invite`, or switch to a reusable link with `/invitemode reusable`.
+- **"The bot is full":** all 100 places are used. `/users` shows who has one, and `/kick <id>` frees a place.
+- **`/invite` says invites are switched off:** add the `ARCHIVE_TOKEN` and `ARCHIVE_REPO` secrets so the user list has a private home.
 - **No Build a watch button:** send `/start` once so the bot refreshes your keyboard. The button appears only in a one-to-one chat with the bot, and only if the bot can work out the form's address (it uses the repo name, or `WEBAPP_URL`).
 - **Build a watch opens a "404" page:** turn on GitHub Pages (step A4) and wait a minute.
 - **Start watching does nothing:** the form only sends when opened from the Build a watch button inside Telegram. In a normal browser it shows the command with a Copy button instead.
