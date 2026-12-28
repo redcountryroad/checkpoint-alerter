@@ -138,6 +138,7 @@ Nobody is added by hand. You send a link, a person opens it and presses **Start*
 | `/users` | How many places are used (of 100), each person's name and ID, and who is watching what |
 | `/kick <id>` | Removes a person. They are told, and need a new link to come back |
 | `/pin` | Posts the guide and pins it in your chat. Invited people cannot use it, and it is not listed in the guide they see |
+| `/pinall` | Posts the guide and pins it in every person's chat. Use it once for people who joined before, or after you change the guide. New people get the guide pinned automatically when they join |
 | `/admin` | Lists these commands |
 
 **Joining.** The person opens the link, presses **Start**, and gets a welcome message and the guide. The guide starts with a banner saying the bot can take up to 1 minute to reply, so a new person knows to wait before building a watch. It is also what `/help` shows them later. Someone without a valid link who sends `/start` is told the bot is private. Everything else they send is ignored. A link that was already used, has expired, or is wrong gets "not valid". When all 100 places are taken, new people are told the bot is full, and the link is not used up.

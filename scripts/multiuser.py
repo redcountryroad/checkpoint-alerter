@@ -36,7 +36,7 @@ MAX_USERS = int(os.environ.get("MAX_USERS") or 100)
 INVITE_TTL = 7 * 24 * 3600                            # a single-use link stops working after 7 days
 CODE_RE = re.compile(r"[A-Za-z0-9_-]{6,64}")
 BOT = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
-ADMIN_COMMANDS = {"invite", "invitemode", "users", "kick", "admin"}
+ADMIN_COMMANDS = {"invite", "invitemode", "users", "kick", "pinall", "admin"}
 ADMIN_ONLY_COMMANDS = ADMIN_COMMANDS | {"pin"}   # for everyone else these just show the guide
 
 ADMIN_HELP = (
@@ -46,6 +46,7 @@ ADMIN_HELP = (
     "/invitemode single or /invitemode reusable - choose which kind /invite makes\n"
     "/users - how many people have joined, and who is watching\n"
     "/kick <id> - remove a person (the id is shown by /users)\n"
+    "/pinall - post the guide and pin it in everyone's chat (new people get it pinned when they join)\n"
     f"The bot holds up to {MAX_USERS} people."
 )
 
@@ -391,7 +392,9 @@ def join(ctx, chat_id: str, name: str, arg: str) -> None:
     ctx.data["users"][chat_id] = new_user(ctx.now, name)
     ctx.bot.send(chat_id, "Welcome. You can now watch the Woodlands and Tuas causeway travel times: "
                           "your own watch, your own alerts.")
-    ctx.bot.send_guide(chat_id, core.GUIDE_USER, core.idle_keyboard(chat_id))
+    message_id = ctx.bot.send_guide(chat_id, core.GUIDE_USER, core.idle_keyboard(chat_id))
+    if message_id is not None:
+        ctx.bot.pin(chat_id, message_id)  # the guide stays at the top of their chat
 
 
 # ---------- admin ----------
@@ -460,6 +463,13 @@ def admin_command(ctx, send, cmd: str, arg: str) -> None:
         users.pop(target)
         ctx.bot.send(target, "You have been removed from this bot.", keyboard={"remove_keyboard": True})
         send("Removed.")
+    elif cmd == "pinall":
+        done = 0
+        for key, u in users.items():
+            guide = core.GUIDE if key == ctx.admin else core.GUIDE_USER
+            message_id = ctx.bot.send_guide(key, guide, core.keyboard_for(u["session"], key))
+            done += message_id is not None and ctx.bot.pin(key, message_id)
+        send(f"Guide posted and pinned for {done} of {len(users)} people.")
 
 
 # ---------- the two steps the workflow runs ----------
