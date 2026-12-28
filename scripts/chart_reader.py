@@ -45,8 +45,11 @@ def find_panels(px, w, h):
             top, scale = y - length, length / 155.0
             # the run includes the 12AM tick, so look a few pixels up for the x-axis
             end = y - 1
+            # a chart line lying on the axis (traffic at the 20 minute floor) can
+            # hide a few pixels of it, so accept a nearly complete dark row
+            span = int(100 * scale)
             base = next((b for b in range(end, end - int(12 * scale) - 2, -1)
-                         if all(x + i < w and is_dark(px[x + i, b]) for i in range(int(100 * scale)))), None)
+                         if x + span < w and sum(is_dark(px[x + i, b]) for i in range(span)) >= 0.9 * span), None)
             if base is None:
                 continue
             row = min(h - 1, base + max(2, round(4 * scale)))
