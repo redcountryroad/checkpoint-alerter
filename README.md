@@ -100,7 +100,7 @@ These are the choices the project was built around.
 | Bot access | Mode A: you (the admin) plus anyone who joined with an invite link, up to 100. Mode B: only you. Strangers are ignored. The first run after setup skips old messages |
 | Invites | Single-use by default (7 days, one person each). The admin can switch to one reusable link with `/invitemode reusable`. Codes are stored hashed |
 | State | The user list and every watch live in `bot/state.json` in the private archive repo, never in the public repo |
-| Guide | A short guide (about 650 characters): the Build a watch button, two example commands, the five parts and the other commands. `/start`, `/help` and `/pin` send it with a button keyboard. `/pin` pins it in the chat |
+| Guide | A guide of about 1,000 characters that new people can follow on their own. It opens with a **banner saying the bot can take up to 1 minute to reply**, then says what the bot does, how to start a watch (Build a watch, or two example commands), the five parts of a command, and the other commands. `/start`, `/help` and `/pin` send it with a button keyboard. Invited people see it without `/pin`, which is admin-only |
 | Messages | `🟢 GO: …` with sound at or below the threshold, every check. A quiet estimate above it. "Monitoring started" and "Monitoring ended" bracket a session. The keyboard switches between the start buttons and `/status` `/stop` |
 | Constructor | A Telegram mini app ("Build a watch", `docs/index.html` on GitHub Pages) builds the command from taps and typed values (minutes 20 to 100, duration 15m to 24h, interval 5m to 60m) and sends it as one message. Works in both modes. Private chats only. Mode B also has a tap-by-tap menu |
 | Holidays | Not used. Monitoring runs when you ask for it, on any day |
@@ -140,7 +140,7 @@ Nobody is added by hand. You send a link, a person opens it and presses **Start*
 | `/pin` | Posts the guide and pins it in your chat. Invited people cannot use it, and it is not listed in the guide they see |
 | `/admin` | Lists these commands |
 
-**Joining.** The person opens the link, presses **Start**, and gets a welcome message and the guide. Someone without a valid link who sends `/start` is told the bot is private. Everything else they send is ignored. A link that was already used, has expired, or is wrong gets "not valid". When all 100 places are taken, new people are told the bot is full, and the link is not used up.
+**Joining.** The person opens the link, presses **Start**, and gets a welcome message and the guide. The guide starts with a banner saying the bot can take up to 1 minute to reply, so a new person knows to wait before building a watch. It is also what `/help` shows them later. Someone without a valid link who sends `/start` is told the bot is private. Everything else they send is ignored. A link that was already used, has expired, or is wrong gets "not valid". When all 100 places are taken, new people are told the bot is full, and the link is not used up.
 
 **Leaving.** `/forget` deletes a person's data and stops their watch. If someone blocks the bot, they are removed automatically and their place is freed.
 
@@ -151,6 +151,8 @@ Nobody is added by hand. You send a link, a person opens it and presses **Start*
 - You are keeping other people's data, so keep the archive repo private and use `/forget` and `/kick` when someone asks.
 
 **Telegram settings** (in @BotFather): `/setjoingroups` → Disable, `/setcommands` → list `monitor`, `status`, `stop`, `help`, `forget` (leave `pin` and the admin commands out), `/setdescription` → for example "Private bot. Use the invite link you were given."
+
+**What new people read.** Everything they need is in the guide the bot sends them: what the bot does, the Build a watch button, two example commands, what each part of a command means, and `/status`, `/stop`, `/help` and `/forget`. The longer version is the web guide page. Share it with the invite link if you want to give them more.
 
 **Check rate and load.** With many people the bot sends many messages in one go. It stays under Telegram's limit of about 30 messages a second, so a slot with 100 people takes a few seconds to send. The workflow still captures the chart only when someone's interval is due.
 

@@ -37,6 +37,13 @@ DIRECTIONS = {"sgjb": "SG to JB", "jbsg": "JB to SG"}
 GUIDE = (
     "<b>Checkpoint Alerter guide</b>\n"
     "\n"
+    "\u23F3 <b>Heads up:</b> the bot can take up to 1 minute to reply. After you press Start or send a "
+    "command, give it a moment before you build a watch.\n"
+    "\n"
+    "I watch the Woodlands or Tuas causeway travel time and message you every 15 minutes (or the interval "
+    "you pick). When the time is at or below your number you get a \U0001F7E2 GO with sound.\n"
+    "\n"
+    "<b>Start a watch</b>\n"
     "Tap <b>Build a watch</b> below, choose your options and press Start. Or type:\n"
     "<code>/monitor woodlands sgjb 60 2h</code>\n"
     "<code>/monitor tuas jbsg 45 90m 30m</code>\n"
@@ -47,13 +54,17 @@ GUIDE = (
     "<b>Duration</b> how long to watch, 15m to 24h, like 90m or 2h\n"
     "<b>Every</b> (optional) update interval, 5m to 60m. Default 15m\n"
     "\n"
-    "You get an estimate every check, and a \U0001F7E2 GO with sound whenever it is at or below your number. "
-    "Times come from the chart image, so they are approximate.\n"
+    "<b>Other commands</b>\n"
+    "/status  show your current watch\n"
+    "/stop  stop watching\n"
+    "/help  show this guide\n"
+    "/pin  pin this guide\n"
+    "/forget  leave the bot and delete your data\n"
     "\n"
-    "/status  /stop  /pin  /help  /forget"
+    "Times come from the chart image, so they are approximate."
 )
 # What invited people see: /pin is for the admin only, so it is not listed for them.
-GUIDE_USER = GUIDE.replace("/status  /stop  /pin  /help  /forget", "/status  /stop  /help  /forget")
+GUIDE_USER = GUIDE.replace("/pin  pin this guide\n", "")
 HELP = GUIDE
 
 def webapp_url(chat_id=None):
