@@ -52,6 +52,8 @@ GUIDE = (
     "\n"
     "/status  /stop  /pin  /help  /forget"
 )
+# What invited people see: /pin is for the admin only, so it is not listed for them.
+GUIDE_USER = GUIDE.replace("/status  /stop  /pin  /help  /forget", "/status  /stop  /help  /forget")
 HELP = GUIDE
 
 def webapp_url(chat_id=None):

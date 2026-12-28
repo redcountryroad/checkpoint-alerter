@@ -37,6 +37,7 @@ INVITE_TTL = 7 * 24 * 3600                            # a single-use link stops 
 CODE_RE = re.compile(r"[A-Za-z0-9_-]{6,64}")
 BOT = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
 ADMIN_COMMANDS = {"invite", "invitemode", "users", "kick", "admin"}
+ADMIN_ONLY_COMMANDS = ADMIN_COMMANDS | {"pin"}   # for everyone else these just show the guide
 
 ADMIN_HELP = (
     "Admin commands\n"
@@ -342,18 +343,21 @@ def handle_message(ctx, msg: dict) -> None:
         user["name"] = name
 
     send = make_send(ctx, user, chat_id)
-    guide = lambda text=None, keyboard=None: ctx.bot.send_guide(chat_id, text, keyboard)
+    guide_text = core.GUIDE if is_admin else core.GUIDE_USER  # /pin is not listed for invited people
+    guide = lambda text=None, keyboard=None: ctx.bot.send_guide(chat_id, guide_text, keyboard)
 
     def pin(text=None, keyboard=None):
-        message_id = ctx.bot.send_guide(chat_id, text, keyboard)
+        message_id = ctx.bot.send_guide(chat_id, text or core.GUIDE, keyboard)
         if message_id is None or not ctx.bot.pin(chat_id, message_id):
             send("I could not pin the guide. Pin it yourself: press and hold the message above, then choose Pin.")
 
     if not parsed:
-        guide(core.HELP, core.keyboard_for(user["session"], chat_id))
+        guide(None, core.keyboard_for(user["session"], chat_id))
         return
     cmd, arg = parsed
-    if cmd in ADMIN_COMMANDS and is_admin:
+    if cmd in ADMIN_ONLY_COMMANDS and not is_admin:
+        guide(None, core.keyboard_for(user["session"], chat_id))  # not allowed: they just get the guide
+    elif cmd in ADMIN_COMMANDS:
         admin_command(ctx, send, cmd, arg)
     elif cmd == "forget":
         if is_admin:
@@ -387,7 +391,7 @@ def join(ctx, chat_id: str, name: str, arg: str) -> None:
     ctx.data["users"][chat_id] = new_user(ctx.now, name)
     ctx.bot.send(chat_id, "Welcome. You can now watch the Woodlands and Tuas causeway travel times: "
                           "your own watch, your own alerts.")
-    ctx.bot.send_guide(chat_id, None, core.idle_keyboard(chat_id))
+    ctx.bot.send_guide(chat_id, core.GUIDE_USER, core.idle_keyboard(chat_id))
 
 
 # ---------- admin ----------

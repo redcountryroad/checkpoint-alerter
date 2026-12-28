@@ -9,7 +9,7 @@ Tell a Telegram bot which checkpoint and direction to watch, the travel time you
 /status                         show the setting and the latest reading
 /stop                           stop watching
 /help                           show the guide
-/pin                            send the guide again and pin it in the chat
+/pin                            send the guide again and pin it in the chat (admin only in mode A)
 /forget                         leave the bot and delete your data
 ```
 
@@ -41,7 +41,7 @@ It sends the command to the bot as one message, so there is only one wait for th
 
 **The keyboard follows your watch.** Once a watch starts, the buttons switch to `/status` and `/stop` (plus `/help`), and **Build a watch** stays so you can start another. After `/stop`, or when the time is up, they switch back to the start buttons.
 
-**Pin the guide:** send `/pin` once. The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
+**Pin the guide:** send `/pin` once (in mode A only the admin can). The bot posts the guide and pins it at the top of the chat. In a group or channel, make the bot an admin that is allowed to pin messages, or pin the message yourself.
 
 Data comes from the public 7-day charts at <https://www.checkpoint.sg/week/>. This is an unofficial personal tool and is not affiliated with Checkpoint.sg. Be considerate: it views the page only while someone is monitoring, and at most once per update interval (15 minutes unless the user picks a shorter one, never under 5).
 
@@ -137,6 +137,7 @@ Nobody is added by hand. You send a link, a person opens it and presses **Start*
 | `/invitemode single` / `/invitemode reusable` | Chooses which kind `/invite` makes. Switching to single-use stops the reusable link working. Links already issued as single-use stay valid until used or expired |
 | `/users` | How many places are used (of 100), each person's name and ID, and who is watching what |
 | `/kick <id>` | Removes a person. They are told, and need a new link to come back |
+| `/pin` | Posts the guide and pins it in your chat. Invited people cannot use it, and it is not listed in the guide they see |
 | `/admin` | Lists these commands |
 
 **Joining.** The person opens the link, presses **Start**, and gets a welcome message and the guide. Someone without a valid link who sends `/start` is told the bot is private. Everything else they send is ignored. A link that was already used, has expired, or is wrong gets "not valid". When all 100 places are taken, new people are told the bot is full, and the link is not used up.
@@ -149,7 +150,7 @@ Nobody is added by hand. You send a link, a person opens it and presses **Start*
 - The private state holds each person's Telegram chat ID, first name, when they joined and their current watch. Single-use codes are stored only as hashes. Logs show counts, never IDs or names.
 - You are keeping other people's data, so keep the archive repo private and use `/forget` and `/kick` when someone asks.
 
-**Telegram settings** (in @BotFather): `/setjoingroups` → Disable, `/setcommands` → list `monitor`, `status`, `stop`, `help`, `pin`, `forget` (leave the admin commands out), `/setdescription` → for example "Private bot. Use the invite link you were given."
+**Telegram settings** (in @BotFather): `/setjoingroups` → Disable, `/setcommands` → list `monitor`, `status`, `stop`, `help`, `forget` (leave `pin` and the admin commands out), `/setdescription` → for example "Private bot. Use the invite link you were given."
 
 **Check rate and load.** With many people the bot sends many messages in one go. It stays under Telegram's limit of about 30 messages a second, so a slot with 100 people takes a few seconds to send. The workflow still captures the chart only when someone's interval is due.
 
