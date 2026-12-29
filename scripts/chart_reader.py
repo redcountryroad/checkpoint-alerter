@@ -33,13 +33,20 @@ def clusters(values, gap=2):
 def find_panels(px, w, h):
     """Find each plot by its y-axis plus the evenly spaced 2-hour ticks under its x-axis."""
     panels = []
+    gap_max = max(6, round(0.03 * w))  # just after midnight the line's end dots sit on the y-axis
     for x in range(w):
-        run = 0
+        start = last = None   # first and last dark pixel of the current run
         for y in range(h + 1):
             if y < h and is_dark(px[x, y]):
-                run += 1
+                if start is None:
+                    start = y
+                last = y
                 continue
-            length, run = run, 0
+            if start is not None and y < h and y - last <= gap_max:
+                continue  # a dot or line crossing the axis: keep the run going
+            if start is None:
+                continue
+            length, y, start = last - start + 1, last + 1, None
             if length < 0.12 * w:
                 continue
             top, scale = y - length, length / 155.0
@@ -114,6 +121,8 @@ def read_panel(px, w, h, p, checkpoint="woodlands"):
                 if x > p["x0"] + 2 and black_in(x)]
         if near:
             cx = max(near) - 3 * s  # centre of the end dot, as for the red line
+            if cx < p["x0"] + 5 * s:
+                cx = max(near) - s  # the dot sits on the black y-axis (just after midnight): read its right edge
             col = black_in(int(round(cx)))
             cy = (min(col) + max(col)) / 2 if col else p["base"]
         else:
