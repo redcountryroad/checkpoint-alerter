@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LEGACY_FILE = REPO_ROOT / "state" / "monitor.json"   # the old single-user state (a public file)
 STATE_PATH = "bot/state.json"                         # inside the private repo
 MAX_USERS = int(os.environ.get("MAX_USERS") or 100)
+RETRIES = 3                                           # a failed read is retried on the next runs, this many times
 INVITE_TTL = 7 * 24 * 3600                            # a single-use link stops working after 7 days
 CODE_RE = re.compile(r"[A-Za-z0-9_-]{6,64}")
 BOT = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
@@ -518,6 +519,8 @@ def run_poll(now=None, store=None, bot=None, admin=None) -> bool:
         if session.get("slot") != slot:
             session["slot"] = slot
             session["due"] = True
+            session["tries"] = 0
+        if session.get("due"):  # new this slot, or a failed read waiting for its retry
             due = True
     drop_blocked(data, admin)
     data["offset"] = new_offset
@@ -569,6 +572,10 @@ def run_report(shot: str, now=None, store=None, bot=None, admin=None, reader=Non
             else:
                 rep = {"ok": False, "error": errors.get(line, "no reading")}
             result = core.apply_report(session, rep, now, make_send(ctx, user, chat_of(key, admin)))
+            if result == "error" and session.get("tries", 0) < RETRIES:
+                session["tries"] = session.get("tries", 0) + 1
+                session["due"] = True  # try again on the next run, not after a whole interval
+                result = "retry"
             results[result] = results.get(result, 0) + 1
     drop_blocked(data, admin)
     store.save(data)

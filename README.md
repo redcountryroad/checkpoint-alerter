@@ -59,7 +59,7 @@ Rules, the same in both modes below:
 - **One session at a time.** A new `/monitor` replaces the old one.
 - **Out-of-date or unreadable charts** produce one warning, not one every check.
 - **Every capture is archived** under `chart/<date>/`, either in this repo or, if you set it up, in a separate private repo (see "Keep captures private").
-- Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Late at night the chart can be nearly empty, so you may get a "could not read" or "out of date" message then.
+- Readings are approximate, read from the chart image. `100+` means 100 minutes or more. Just after midnight the day's lines are single dots; the reader handles that, but an "out of date" message is still possible then.
 
 ## Choose a mode
 
@@ -96,6 +96,7 @@ These are the choices the project was built around.
 | Runner | `ubuntu-24.04`, pinned. `ubuntu-latest` moved to 26.04, which this Playwright version does not support |
 | Capture | Headless Chromium at 3x scale of the 7-day page, cropped to today's panel. Every capture is archived as `chart/<date>/<date>_<time>.png`. In the reference setup they go to a separate private repo, so the public repo shows no capture times or charts |
 | Stale chart | A chart time more than 45 minutes old or 20 minutes ahead gives one warning |
+| Retries | If a check cannot be read or captured, the bot tries again on the next run (about a minute later), up to 3 times, instead of waiting a whole interval. The next interval starts fresh |
 | Warnings | Unreadable or out-of-date charts, and GitHub dispatch failures (mode B), are reported once, not every check. While the chart cannot be read there is no estimate to send |
 | Bot access | Mode A: you (the admin) plus anyone who joined with an invite link, up to 100. Mode B: only you. Strangers are ignored. The first run after setup skips old messages |
 | Invites | Single-use by default (7 days, one person each). The admin can switch to one reusable link with `/invitemode reusable`. Codes are stored hashed |
